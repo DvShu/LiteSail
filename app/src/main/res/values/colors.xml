@@ -13,6 +13,8 @@
     <color name="menu_disabled_foreground">#8C8C8C</color>
     <color name="toolbar_disabled_foreground">#85908F</color>
     <color name="connection_warning">#98500F</color>
+    <color name="download_missing_title">#656F6D</color>
+    <color name="download_missing_status">#B13C48</color>
     <color name="scanner_background">#101917</color>
     <color name="scanner_foreground">#FFFFFF</color>
     <color name="scanner_guide">#BFEEDC</color>

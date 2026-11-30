@@ -3,15 +3,35 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
-    android:paddingHorizontal="12dp">
+    android:paddingHorizontal="16dp">
 
     <Button
-        android:id="@+id/open_selected_download"
+        android:id="@+id/open_download_directory"
         style="@style/Widget.LiteSail.DownloadAction"
-        android:text="@string/download_history_open_file" />
+        android:minHeight="60dp"
+        android:text="@string/download_history_open_directory" />
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/start_page_search_border"
+        android:importantForAccessibility="no" />
 
     <Button
-        android:id="@+id/open_system_downloads"
+        android:id="@+id/copy_download_link"
         style="@style/Widget.LiteSail.DownloadAction"
-        android:text="@string/download_history_system" />
+        android:minHeight="60dp"
+        android:text="@string/download_history_copy_link" />
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/start_page_search_border"
+        android:importantForAccessibility="no" />
+
+    <Button
+        android:id="@+id/view_download_task"
+        style="@style/Widget.LiteSail.DownloadAction"
+        android:minHeight="60dp"
+        android:text="@string/download_history_view_task" />
 </LinearLayout>

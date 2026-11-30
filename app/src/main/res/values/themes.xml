@@ -100,6 +100,23 @@
         <item name="android:textSize">14sp</item>
     </style>
 
+    <style name="Widget.LiteSail.DownloadDetailLabel" parent="android:style/Widget.Material.TextView">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textColor">@color/start_page_search_text</item>
+        <item name="android:textSize">14sp</item>
+    </style>
+
+    <style name="Widget.LiteSail.DownloadDetailValue" parent="android:style/Widget.Material.TextView">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">8dp</item>
+        <item name="android:breakStrategy">simple</item>
+        <item name="android:textColor">@color/start_page_brand_text</item>
+        <item name="android:textIsSelectable">true</item>
+        <item name="android:textSize">17sp</item>
+    </style>
+
     <style name="Widget.LiteSail.LibraryTab" parent="android:style/Widget.Material.CompoundButton.RadioButton">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">wrap_content</item>

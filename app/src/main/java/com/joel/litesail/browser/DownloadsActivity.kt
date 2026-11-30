@@ -1,6 +1,8 @@
 package com.joel.litesail.browser
 
 import android.app.DownloadManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
@@ -16,16 +18,15 @@ import android.view.animation.AnimationUtils
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.BaseAdapter
+import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import com.joel.litesail.R
 import com.joel.litesail.databinding.ActivityDownloadsBinding
 import com.joel.litesail.databinding.ItemBrowserDownloadBinding
 import com.joel.litesail.databinding.ItemListDateBinding
-import com.joel.litesail.databinding.ViewDownloadActionsBinding
 import com.joel.litesail.databinding.ViewDownloadClearBinding
 import com.joel.litesail.databinding.ViewDownloadSelectionMoreBinding
-import com.joel.litesail.databinding.ViewDownloadUrlBinding
 import com.joel.litesail.ui.AppearanceActivity
 import com.joel.litesail.ui.BottomSheetDialog
 import java.time.Instant
@@ -65,7 +66,6 @@ class DownloadsActivity : AppearanceActivity() {
         }
         binding.downloadsBack.setOnClickListener { finish() }
         binding.downloadsEdit.setOnClickListener { setSelectionMode(true) }
-        binding.downloadsMore.setOnClickListener { showActions() }
         binding.downloadsSelectAll.setOnClickListener {
             if (binding.downloadsSelectAll.isChecked) {
                 records.mapTo(selectedIds, BrowserDownloadRecord::id)
@@ -76,10 +76,7 @@ class DownloadsActivity : AppearanceActivity() {
             renderSelection()
         }
         binding.downloadsSelectionDone.setOnClickListener { setSelectionMode(false) }
-        binding.downloadsSelectionDelete.setOnClickListener {
-            val selection = records.filter { it.id in selectedIds }
-            confirmClear(R.string.download_history_delete_selected, R.string.download_history_delete) { selection }
-        }
+        binding.downloadsSelectionDelete.setOnClickListener { confirmDeleteSelection() }
         binding.downloadsSelectionMore.setOnClickListener { showSelectionMore() }
         binding.downloadSearch.setOnEditorActionListener { _, action, _ ->
             if (action != EditorInfo.IME_ACTION_SEARCH) return@setOnEditorActionListener false
@@ -98,10 +95,15 @@ class DownloadsActivity : AppearanceActivity() {
             val row = adapter.getItem(position) as? DownloadHistoryRow.Task ?: return@setOnItemClickListener
             if (isSelecting) {
                 toggleSelection(row.record.id)
-            } else {
+            } else if (row.record.isComplete && !row.record.fileMissing) {
                 downloads.openCompletedDownload(row.record.id)
                 refresh()
             }
+        }
+        binding.downloadList.setOnItemLongClickListener { _, _, position, _ ->
+            if (isSelecting || adapter.getItem(position) !is DownloadHistoryRow.Task) return@setOnItemLongClickListener false
+            setSelectionMode(true)
+            true
         }
         savedInstanceState?.getLongArray(STATE_SELECTION)?.let { ids ->
             selectedIds.addAll(ids.asList())
@@ -196,7 +198,7 @@ class DownloadsActivity : AppearanceActivity() {
         }
         val normalVisibility = if (enabled) View.GONE else View.VISIBLE
         binding.downloadsHeader.visibility = normalVisibility
-        binding.downloadsSearchBar.visibility = normalVisibility
+        binding.downloadSearch.visibility = normalVisibility
         val selectionVisibility = if (enabled) View.VISIBLE else View.GONE
         binding.downloadsSelectionHeader.visibility = selectionVisibility
         binding.downloadsSelectionActions.visibility = selectionVisibility
@@ -226,7 +228,7 @@ class DownloadsActivity : AppearanceActivity() {
         )
         val hasSelection = hasRecords && selectedIds.isNotEmpty()
         binding.downloadsSelectionDelete.isEnabled = hasSelection
-        binding.downloadsSelectionMore.isEnabled = hasSelection
+        binding.downloadsSelectionMore.isEnabled = hasRecords && selectedIds.size == 1
     }
 
     private fun updateStorageVisibility(insets: WindowInsets?) {
@@ -257,84 +259,44 @@ class DownloadsActivity : AppearanceActivity() {
         binding.storageFree.text = getString(R.string.download_storage_free, Formatter.formatFileSize(this, available))
     }
 
-    private fun showActions() {
-        hideKeyboard()
-        val dialog = BottomSheetDialog(this, R.string.download_history_actions)
-        val content = ViewDownloadActionsBinding.inflate(dialog.layoutInflater)
-        content.newDownload.setOnClickListener { showNewDownload() }
-        content.clearCompleted.isEnabled = records.any(BrowserDownloadRecord::isComplete)
-        content.clearCompleted.setOnClickListener {
-            confirmClear(R.string.download_history_clear_completed) { records.filter(BrowserDownloadRecord::isComplete) }
-        }
-        content.clearAll.isEnabled = records.isNotEmpty()
-        content.clearAll.setOnClickListener { confirmClear(R.string.download_history_clear_all) { records } }
-        content.openSystemDownloads.setOnClickListener {
-            dialog.dismiss()
-            downloads.showSystemDownloads()
-        }
-        dialog.setBody(content.root)
-        showSheet(dialog)
-    }
-
     private fun showSelectionMore() {
-        val selectedId = selectedIds.singleOrNull()
-        val file = records.firstOrNull { it.id == selectedId && it.isComplete && !it.fileMissing }
-        val dialog = BottomSheetDialog(this, R.string.download_history_more)
+        val selectedId = selectedIds.singleOrNull() ?: return
+        val record = records.firstOrNull { it.id == selectedId } ?: return
+        val dialog = BottomSheetDialog(this, R.string.download_history_more, centerActions = true, showHeader = false)
         val content = ViewDownloadSelectionMoreBinding.inflate(dialog.layoutInflater)
-        content.openSelectedDownload.isEnabled = file != null
-        if (file != null) {
-            content.openSelectedDownload.setOnClickListener {
+        content.openDownloadDirectory.setOnClickListener {
+            dialog.dismiss()
+            downloads.openDownloadDirectory()
+        }
+        val clipboard = getSystemService(ClipboardManager::class.java)
+        val url = record.sourceUrl
+        content.copyDownloadLink.isEnabled = clipboard != null && url != null
+        if (clipboard != null && url != null) {
+            content.copyDownloadLink.setOnClickListener {
+                clipboard.setPrimaryClip(ClipData.newPlainText(getString(R.string.download_task_link), url))
                 dialog.dismiss()
-                downloads.openCompletedDownload(file.id)
-                refresh()
+                Toast.makeText(this, R.string.download_history_link_copied, Toast.LENGTH_SHORT).show()
             }
         }
-        content.openSystemDownloads.setOnClickListener {
+        content.viewDownloadTask.setOnClickListener {
+            val task = records.firstOrNull { it.id == selectedId } ?: record
             dialog.dismiss()
-            downloads.showSystemDownloads()
-        }
-        dialog.setBody(content.root)
-        showSheet(dialog)
-    }
-
-    private fun showNewDownload() {
-        val dialog = BottomSheetDialog(this, R.string.download_history_new)
-        val content = ViewDownloadUrlBinding.inflate(dialog.layoutInflater)
-        val address = content.downloadUrl
-        fun submit() {
-            val url = BrowserAddress.scannedWebUrl(address.text.toString())
-            if (url == null) {
-                address.error = getString(R.string.download_history_invalid_url)
-                return
-            }
-            dialog.dismiss()
-            downloads.start(url, null, null, null)
-            refresh()
-        }
-        address.setOnEditorActionListener { _, action, _ ->
-            if (action != EditorInfo.IME_ACTION_GO) return@setOnEditorActionListener false
-            submit()
-            true
+            startActivity(DownloadTaskDetailsActivity.createIntent(this, task))
         }
         dialog.setBody(content.root)
         dialog.addAction(R.string.cancel)
-        dialog.addAction(R.string.download_history_start, dismissOnClick = false, onClick = ::submit)
-        address.requestFocus()
         showSheet(dialog)
     }
 
-    private fun confirmClear(
-        title: Int,
-        action: Int = R.string.clear_search_history,
-        recordsToClear: () -> List<BrowserDownloadRecord>
-    ) {
-        val dialog = BottomSheetDialog(this, title)
+    private fun confirmDeleteSelection() {
+        val selection = records.filter { it.id in selectedIds }
+        val dialog = BottomSheetDialog(this, R.string.download_history_delete_selected)
         dialog.setBody(ViewDownloadClearBinding.inflate(dialog.layoutInflater).root)
         dialog.addAction(R.string.cancel)
-        dialog.addAction(action) {
-            downloads.clearHistory(recordsToClear())
+        dialog.addAction(R.string.download_history_delete) {
+            downloads.clearHistory(selection)
             records = downloads.visibleHistory(records)
-            if (isSelecting) setSelectionMode(false) else renderList()
+            setSelectionMode(false)
             refresh(checkFiles = false)
         }
         showSheet(dialog)
@@ -351,15 +313,20 @@ class DownloadsActivity : AppearanceActivity() {
         getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(binding.root.windowToken, 0)
     }
 
-    private fun statusText(record: BrowserDownloadRecord): String {
-        if (record.fileMissing) return getString(R.string.download_history_file_missing)
-        val label = getString(when (record.status) {
+    private fun statusLabel(record: BrowserDownloadRecord): Int {
+        if (record.fileMissing) return R.string.download_history_file_missing
+        return when (record.status) {
             DownloadManager.STATUS_PENDING -> R.string.download_history_pending
             DownloadManager.STATUS_RUNNING -> R.string.download_history_running
             DownloadManager.STATUS_PAUSED -> R.string.download_history_paused
             DownloadManager.STATUS_SUCCESSFUL -> R.string.download_history_complete
             else -> R.string.download_history_failed
-        })
+        }
+    }
+
+    private fun statusText(record: BrowserDownloadRecord): String {
+        val label = getString(statusLabel(record))
+        if (record.fileMissing) return label
         val detail = when {
             record.isComplete && record.totalBytes >= 0L -> Formatter.formatFileSize(this, record.totalBytes)
             record.isActive && record.totalBytes > 0L && record.downloadedBytes >= 0L -> {
@@ -392,10 +359,7 @@ class DownloadsActivity : AppearanceActivity() {
         override fun getViewTypeCount() = 2
         override fun getItemViewType(position: Int) = if (getItem(position) is DownloadHistoryRow.Day) 0 else 1
         override fun areAllItemsEnabled() = false
-        override fun isEnabled(position: Int): Boolean {
-            val record = (rows.getOrNull(position) as? DownloadHistoryRow.Task)?.record ?: return false
-            return isSelecting || (record.isComplete && !record.fileMissing)
-        }
+        override fun isEnabled(position: Int) = rows.getOrNull(position) is DownloadHistoryRow.Task
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View = when (val row = getItem(position)) {
             is DownloadHistoryRow.Day -> {
@@ -409,7 +373,21 @@ class DownloadsActivity : AppearanceActivity() {
                     ?: ItemBrowserDownloadBinding.inflate(layoutInflater, parent, false)
                 item.downloadTitle.text = row.record.title?.takeIf(String::isNotBlank)
                     ?: getString(R.string.download_history_untitled)
+                val missing = row.record.fileMissing
+                item.downloadIcon.alpha = if (missing) 0.48f else 1f
+                item.downloadTitle.setTextColor(
+                    getColor(if (missing) R.color.download_missing_title else R.color.start_page_brand_text)
+                )
                 item.downloadDetails.text = statusText(row.record)
+                item.downloadDetails.setTextColor(
+                    getColor(if (missing) R.color.download_missing_status else R.color.start_page_search_text)
+                )
+                item.downloadDetails.setCompoundDrawablesRelativeWithIntrinsicBounds(
+                    if (missing) R.drawable.ic_download_warning else 0, 0, 0, 0
+                )
+                val missingSize = row.record.totalBytes.takeIf { missing && it >= 0 }
+                item.downloadMissingSize.visibility = if (missingSize != null) View.VISIBLE else View.GONE
+                item.downloadMissingSize.text = missingSize?.let { Formatter.formatFileSize(this@DownloadsActivity, it) }
                 item.downloadCheckBox.visibility = if (isSelecting) View.VISIBLE else View.GONE
                 if (isSelecting) {
                     item.downloadCheckBox.isChecked = row.record.id in selectedIds

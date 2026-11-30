@@ -13,4 +13,6 @@
     <color name="menu_disabled_foreground">#748581</color>
     <color name="toolbar_disabled_foreground">#748581</color>
     <color name="connection_warning">#FFAF76</color>
+    <color name="download_missing_title">#A2AEAB</color>
+    <color name="download_missing_status">#FF919C</color>
 </resources>

@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:focusableInTouchMode="true"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:baselineAligned="false"
+        android:gravity="center_vertical"
+        android:minHeight="60dp"
+        android:orientation="horizontal"
+        android:paddingHorizontal="8dp">
+
+        <ImageButton
+            android:id="@+id/download_task_back"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/back"
+            android:src="@drawable/ic_search_back" />
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:layout_weight="1"
+            android:accessibilityHeading="true"
+            android:fontFamily="sans-serif-medium"
+            android:paddingVertical="8dp"
+            android:text="@string/download_task_details"
+            android:textColor="@color/start_page_brand_text"
+            android:textSize="22sp" />
+    </LinearLayout>
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:paddingHorizontal="20dp"
+        android:paddingVertical="24dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView
+                style="@style/Widget.LiteSail.DownloadDetailLabel"
+                android:labelFor="@+id/task_name"
+                android:text="@string/download_task_name" />
+
+            <TextView
+                android:id="@id/task_name"
+                style="@style/Widget.LiteSail.DownloadDetailValue" />
+
+            <TextView
+                style="@style/Widget.LiteSail.DownloadDetailLabel"
+                android:layout_marginTop="24dp"
+                android:labelFor="@+id/task_size"
+                android:text="@string/download_task_size" />
+
+            <TextView
+                android:id="@id/task_size"
+                style="@style/Widget.LiteSail.DownloadDetailValue" />
+
+            <TextView
+                style="@style/Widget.LiteSail.DownloadDetailLabel"
+                android:layout_marginTop="24dp"
+                android:labelFor="@+id/task_path"
+                android:text="@string/download_task_path" />
+
+            <TextView
+                android:id="@id/task_path"
+                style="@style/Widget.LiteSail.DownloadDetailValue"
+                android:textDirection="ltr" />
+
+            <TextView
+                style="@style/Widget.LiteSail.DownloadDetailLabel"
+                android:layout_marginTop="24dp"
+                android:labelFor="@+id/task_link"
+                android:text="@string/download_task_link" />
+
+            <TextView
+                android:id="@id/task_link"
+                style="@style/Widget.LiteSail.DownloadDetailValue"
+                android:textDirection="ltr" />
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>

@@ -17,6 +17,7 @@
         android:visibility="gone" />
 
     <ImageView
+        android:id="@+id/download_icon"
         android:layout_width="42dp"
         android:layout_height="42dp"
         android:layout_marginEnd="12dp"
@@ -40,12 +41,29 @@
             android:textColor="@color/start_page_brand_text"
             android:textSize="16sp" />
 
-        <TextView
-            android:id="@+id/download_details"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="3dp"
-            android:textColor="@color/start_page_search_text"
-            android:textSize="13sp" />
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/download_missing_size"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:textColor="@color/download_missing_title"
+                android:textSize="13sp"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/download_details"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:drawablePadding="4dp"
+                android:textColor="@color/start_page_search_text"
+                android:textSize="13sp" />
+        </LinearLayout>
     </LinearLayout>
 </LinearLayout>

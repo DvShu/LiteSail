@@ -1,3 +1,6 @@
+import groovy.json.JsonOutput
+import java.util.Properties
+
 plugins {
     id("com.android.application")
 }
@@ -6,6 +9,14 @@ val releaseKeystore = providers.environmentVariable("LITESAIL_RELEASE_KEYSTORE")
 val releaseStorePassword = providers.environmentVariable("LITESAIL_RELEASE_STORE_PASSWORD")
 val releaseKeyAlias = providers.environmentVariable("LITESAIL_RELEASE_KEY_ALIAS")
 val releaseKeyPassword = providers.environmentVariable("LITESAIL_RELEASE_KEY_PASSWORD").orElse(releaseStorePassword)
+val localProperties = providers.fileContents(rootProject.layout.projectDirectory.file("local.properties")).asText
+    .map { contents -> Properties().apply { load(contents.reader()) } }
+
+fun weatherSetting(name: String) = providers.environmentVariable(name)
+    .map(String::trim)
+    .filter(String::isNotEmpty)
+    .orElse(localProperties.map { it.getProperty(name, "").trim() })
+    .orElse("")
 
 android {
     namespace = "com.joel.litesail"
@@ -17,9 +28,12 @@ android {
         targetSdk = 35
         versionCode = 13
         versionName = "0.8.2"
+        buildConfigField("String", "TENCENT_WEATHER_KEY", JsonOutput.toJson(weatherSetting("LITESAIL_TENCENT_WEATHER_KEY").get()))
+        buildConfigField("String", "TENCENT_WEATHER_SK", JsonOutput.toJson(weatherSetting("LITESAIL_TENCENT_WEATHER_SK").get()))
     }
 
     buildFeatures {
+        buildConfig = true
         viewBinding = true
     }
 

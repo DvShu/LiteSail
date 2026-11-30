@@ -173,12 +173,23 @@ internal class BrowserDownloads(
         if (launch(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))) return
 
         val downloadsRoot = DocumentsContract.buildRootUri("com.android.providers.downloads.documents", "downloads")
-        val picker = Intent(Intent.ACTION_OPEN_DOCUMENT)
+        if (!openDocumentAt(downloadsRoot)) message(R.string.download_ui_unavailable)
+    }
+
+    fun openDownloadDirectory() {
+        val directory = DocumentsContract.buildDocumentUri(
+            "com.android.externalstorage.documents", "primary:${Environment.DIRECTORY_DOWNLOADS}"
+        )
+        if (!openDocumentAt(directory)) showSystemDownloads()
+    }
+
+    private fun openDocumentAt(location: Uri): Boolean = launch(
+        Intent(Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
             .setType("*/*")
-            .putExtra(DocumentsContract.EXTRA_INITIAL_URI, downloadsRoot)
-        if (!launch(picker, OPEN_FILE_REQUEST)) message(R.string.download_ui_unavailable)
-    }
+            .putExtra(DocumentsContract.EXTRA_INITIAL_URI, location),
+        OPEN_FILE_REQUEST
+    )
 
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode != OPEN_FILE_REQUEST || resultCode != Activity.RESULT_OK) return
@@ -221,7 +232,9 @@ internal data class BrowserDownloadRecord(
     val downloadedBytes: Long,
     val totalBytes: Long,
     val updatedAt: Long,
-    val fileMissing: Boolean = false
+    val fileMissing: Boolean = false,
+    val sourceUrl: String? = null,
+    val localPath: String? = null
 ) {
     val isComplete get() = status == DownloadManager.STATUS_SUCCESSFUL
     val isActive get() = when (status) {
@@ -237,6 +250,8 @@ private fun Cursor.readDownloadRecords(): List<BrowserDownloadRecord> {
     val downloaded = getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
     val total = getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
     val updated = getColumnIndexOrThrow(DownloadManager.COLUMN_LAST_MODIFIED_TIMESTAMP)
+    val source = getColumnIndexOrThrow(DownloadManager.COLUMN_URI)
+    val localUri = getColumnIndex(DownloadManager.COLUMN_LOCAL_URI)
     return buildList {
         while (moveToNext()) {
             add(BrowserDownloadRecord(
@@ -245,7 +260,10 @@ private fun Cursor.readDownloadRecords(): List<BrowserDownloadRecord> {
                 status = getInt(status),
                 downloadedBytes = getLong(downloaded),
                 totalBytes = getLong(total),
-                updatedAt = getLong(updated)
+                updatedAt = getLong(updated),
+                sourceUrl = getString(source)?.takeIf { BrowserAddress.isWebScheme(Uri.parse(it).scheme) },
+                localPath = localUri.takeIf { it >= 0 }?.let(::getString)
+                    ?.let(Uri::parse)?.takeIf { it.scheme == ContentResolver.SCHEME_FILE }?.path
             ))
         }
     }

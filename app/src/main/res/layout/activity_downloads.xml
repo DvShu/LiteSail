@@ -86,45 +86,25 @@
             android:text="@string/download_history_selection_done" />
     </LinearLayout>
 
-    <LinearLayout
-        android:id="@+id/downloads_search_bar"
+    <EditText
+        android:id="@+id/download_search"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginStart="20dp"
-        android:layout_marginEnd="8dp"
+        android:layout_marginHorizontal="20dp"
         android:layout_marginBottom="12dp"
-        android:baselineAligned="false"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-
-        <EditText
-            android:id="@+id/download_search"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:background="@drawable/search_current_page_background"
-            android:drawablePadding="10dp"
-            android:drawableStart="@drawable/ic_start_search"
-            android:hint="@string/download_history_search"
-            android:imeOptions="actionSearch|flagNoExtractUi"
-            android:importantForAutofill="no"
-            android:inputType="text"
-            android:minHeight="48dp"
-            android:paddingHorizontal="16dp"
-            android:singleLine="true"
-            android:textColor="@color/start_page_brand_text"
-            android:textColorHint="@color/start_page_search_text"
-            android:textSize="16sp" />
-
-        <ImageButton
-            android:id="@+id/downloads_more"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:layout_marginStart="4dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@string/download_history_actions"
-            android:src="@drawable/ic_toolbar_menu" />
-    </LinearLayout>
+        android:background="@drawable/start_search_background"
+        android:drawablePadding="10dp"
+        android:drawableStart="@drawable/ic_start_search"
+        android:hint="@string/download_history_search"
+        android:imeOptions="actionSearch|flagNoExtractUi"
+        android:importantForAutofill="no"
+        android:inputType="text"
+        android:minHeight="48dp"
+        android:paddingHorizontal="16dp"
+        android:singleLine="true"
+        android:textColor="@color/start_page_brand_text"
+        android:textColorHint="@color/start_page_search_text"
+        android:textSize="16sp" />
 
     <FrameLayout
         android:layout_width="match_parent"

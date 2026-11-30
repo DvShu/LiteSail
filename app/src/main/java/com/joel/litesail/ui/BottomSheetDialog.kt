@@ -18,7 +18,8 @@ import com.joel.litesail.databinding.ViewBottomSheetBinding
 internal open class BottomSheetDialog(
     context: Context,
     private val titleRes: Int,
-    private val centerActions: Boolean = false
+    private val centerActions: Boolean = false,
+    private val showHeader: Boolean = true
 ) : Dialog(context, R.style.Theme_LiteSail_BottomSheet) {
     private val binding by lazy { ViewBottomSheetBinding.inflate(layoutInflater) }
     private val hostWindow = (context as? Activity)?.window
@@ -26,6 +27,7 @@ internal open class BottomSheetDialog(
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setTitle(titleRes)
+        binding.sheetHeader.visibility = if (showHeader) View.VISIBLE else View.GONE
         binding.sheetTitle.setText(titleRes)
         binding.closeSheet.setOnClickListener { dismiss() }
         setContentView(binding.root)

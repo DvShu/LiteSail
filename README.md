@@ -14,6 +14,19 @@
 
 在 macOS / Linux 使用 `./gradlew`，参数相同。APK 按 `LiteSail-v<versionName>.apk` 命名，调试包和正式包分别位于 `app/build/outputs/apk/debug/` 和 `app/build/outputs/apk/release/`。连接已启用 USB 调试的设备后，可用 `adb install -r app/build/outputs/apk/debug/LiteSail-v0.8.2.apk` 安装当前版本的调试包。
 
+### 首页天气
+
+在项目根目录的 `local.properties` 中填写腾讯位置服务的 WebService Key。启用签名校验时，同时填写该 Key 对应的 SecretKey（SK）。文件不存在时可以新建。
+
+```properties
+LITESAIL_TENCENT_WEATHER_KEY=替换为实际的Key
+LITESAIL_TENCENT_WEATHER_SK=替换为对应的SecretKey
+```
+
+构建对每项配置优先读取非空的同名环境变量，再读取 `local.properties`。配置 SK 后，应用会按 [腾讯签名规则](https://lbs.qq.com/faq/serverFaq/webServiceKey) 计算并附带 `sig`。Git 会忽略 `local.properties`，构建后的 APK 包含已注入的 Key 和 SK，均可从 APK 中提取。
+
+应用获准使用大致位置且设备定位已开启时，普通首页会通过 [腾讯天气查询接口](https://lbs.qq.com/service/webService/webServiceGuide/weatherinfo) 显示当地实时天气。点击天气入口会在应用内打开 Bing 的「天气预报」搜索结果。没有配置 Key 或无法获取定位时，也可以使用该搜索入口。
+
 ## 源码结构
 
 - `app/src/main/java/com/joel/litesail/` 按功能组织。`main/` 管理应用入口和页面切换，`browser/` 处理网址，`search/` 管理搜索历史，`scan/` 包含扫码界面、相机和解码器。

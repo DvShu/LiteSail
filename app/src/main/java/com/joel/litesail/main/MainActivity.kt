@@ -67,6 +67,7 @@ import com.joel.litesail.ui.AppearanceActivity
 import com.joel.litesail.search.SearchHistoryAdapter
 import com.joel.litesail.ui.BottomSheetDialog
 import com.joel.litesail.update.AppUpdates
+import com.joel.litesail.weather.HomeWeather
 import java.text.NumberFormat
 
 private const val ACTIVE_PAGE = "active_page"
@@ -169,6 +170,8 @@ class MainActivity : AppearanceActivity() {
     private val searchHistory by lazy(LazyThreadSafetyMode.NONE) { SearchHistory(this) }
     private lateinit var historyAdapter: SearchHistoryAdapter
     private var activePage = Page.START
+    private var weather: HomeWeather? = null
+    private var resumed = false
     private val regularWindows = BrowserWindows()
     private var incognitoSession: IncognitoSession? = null
     private var retainIncognitoOnRecreate = false
@@ -437,6 +440,9 @@ class MainActivity : AppearanceActivity() {
 
     @Suppress("DEPRECATION")
     private fun bindStartControls(page: ViewStartPageBinding) = with(page) {
+        weather = HomeWeather(this@MainActivity, startWeather) {
+            open(BrowserAddress.bingSearchUrl(getString(R.string.home_weather_search)))
+        }
         startSearchBox.clipToOutline = true
         search.setOnClickListener { showSearchPage() }
         startLibrary.setOnClickListener { openLibrary() }
@@ -1054,6 +1060,7 @@ class MainActivity : AppearanceActivity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         downloads.onRequestPermissionsResult(requestCode, grantResults)
         pageQrShare.onRequestPermissionsResult(requestCode, grantResults)
+        if (requestCode == HomeWeather.LOCATION_REQUEST) updateHomeWeather()
     }
 
     private fun showQrResult(content: String) {
@@ -1100,6 +1107,7 @@ class MainActivity : AppearanceActivity() {
             else -> View.VISIBLE
         }
         startView.showWhen(isStart)
+        updateHomeWeather()
         searchView.showWhen(page == Page.SEARCH)
         qrResultView.showWhen(page == Page.QR_RESULT)
         browserView.showWhen(isBrowser)
@@ -1350,10 +1358,14 @@ class MainActivity : AppearanceActivity() {
 
     override fun onResume() {
         super.onResume()
+        resumed = true
+        updateHomeWeather()
         updates.onResume()
     }
 
     override fun onPause() {
+        resumed = false
+        updateHomeWeather()
         updates.onPause()
         super.onPause()
     }
@@ -1390,6 +1402,7 @@ class MainActivity : AppearanceActivity() {
     }
 
     override fun onDestroy() {
+        weather?.close()
         updates.close()
         menuDialog?.dismiss()
         closeWindowsDialog?.dismiss()
@@ -1400,5 +1413,12 @@ class MainActivity : AppearanceActivity() {
         releaseWebView()
         incognitoSession?.clearProfiles()
         super.onDestroy()
+    }
+
+    private fun updateHomeWeather() {
+        weather?.update(
+            visible = !isIncognito,
+            foreground = resumed && activePage == Page.START && !isWindowManagerShowing
+        )
     }
 }
