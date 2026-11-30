@@ -55,10 +55,23 @@ LITESAIL_TENCENT_WEATHER_SK=替换为对应的SecretKey
 
 - 「提交代码」：提交并推送源码，不打包。
 - 「打调试包」：生成调试 APK，不提交或推送。
-- 「发布版本」：按指定级别升级版本号，构建签名 Release APK，提交并推送代码和标签，提供可复制的发布标题、更新内容和 GitHub Release 编辑页链接。由你在浏览器手动填写、上传 APK 并发布。
+- 「发布版本」：按指定级别升级版本号，提交并推送代码和带中文更新日志的 `vX.Y.Z` 附注标签。GitHub Actions 自动构建、签名和发布 APK，不用本地打正式包或手动创建 GitHub Release。
 
-版本升级规则和发布检查见[仓库约定](AGENTS.md#发布版本)。
+版本升级规则见[仓库约定](AGENTS.md#发布版本)。
 
-正式签名从本机环境读取 `LITESAIL_RELEASE_KEYSTORE`、`LITESAIL_RELEASE_KEY_ALIAS` 和 `LITESAIL_RELEASE_STORE_PASSWORD`。如果密钥密码与密钥库密码不同，可通过 `LITESAIL_RELEASE_KEY_PASSWORD` 单独提供。
+### 配置 GitHub 自动发布
+
+首次使用前，在仓库 **Settings → Environments** 创建 `release` 环境并添加下列 Secrets。建议在该环境的部署规则里仅允许 `v*.*.*` 标签，并限制谁可以创建版本标签。
+
+| Secret | 内容 |
+| --- | --- |
+| `LITESAIL_RELEASE_KEYSTORE_BASE64` | 现有正式版签名密钥库文件的 Base64 内容 |
+| `LITESAIL_RELEASE_KEY_ALIAS` | 正式签名密钥的别名 |
+| `LITESAIL_RELEASE_STORE_PASSWORD` | 密钥库密码 |
+| `LITESAIL_RELEASE_KEY_PASSWORD` | 密钥密码（仅当与密钥库密码不同时需要） |
+
+Base64 不是加密：签名材料只放在 Secrets 中，不提交到 Git，也不发到聊天或日志中。继续使用现有正式版的签名密钥，避免已安装的版本无法覆盖升级。
+
+将[发布工作流](.github/workflows/release.yml)合入 `main` 后，向远程推送指向 `main` 上提交的附注标签 `vX.Y.Z` 即可触发。标签必须和 Gradle 版本名一致。构建、签名和校验通过后，APK 与标签中的更新日志会出现在 [GitHub Releases](https://github.com/DvShu/LiteSail/releases)。
 
 后续阶段见[项目计划](docs/plan.md)。

@@ -1,0 +1,108 @@
+name: Publish Android release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.event.created && !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+      BUILD_TOOLS_VERSION: '36.0.0'
+
+    steps:
+      - name: Check out tagged commit
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate release tag and version
+        shell: bash
+        run: |
+          if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo '::error::Expected a release tag of the form vX.Y.Z.'
+            exit 1
+          fi
+          ref="refs/tags/$TAG"
+          test "$(git cat-file -t "$ref")" = tag
+          test "$(git rev-parse "$ref^{commit}")" = "$(git rev-parse HEAD)"
+          git merge-base --is-ancestor HEAD origin/main
+          git for-each-ref --format='%(contents:subject)%0a%0a%(contents:body)' "$ref" > "$RUNNER_TEMP/release-notes.md"
+          test -n "$(git for-each-ref --format='%(contents:subject)' "$ref")"
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          gradle = Path('app/build.gradle.kts').read_text(encoding='utf-8')
+          version = os.environ['TAG'][1:]
+          if re.findall(r'^\s*versionName\s*=\s*"([^"]+)"\s*$', gradle, re.M) != [version]:
+              raise SystemExit('Tag does not match Gradle versionName.')
+          codes = re.findall(r'^\s*versionCode\s*=\s*([1-9][0-9]*)\s*$', gradle, re.M)
+          if len(codes) != 1:
+              raise SystemExit('Expected one positive Gradle versionCode.')
+          with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as env:
+              env.write(f'RELEASE_VERSION_CODE={codes[0]}\n')
+          PY
+
+      - name: Set up Java
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK packages
+        shell: bash
+        run: sdkmanager 'platforms;android-35' "build-tools;$BUILD_TOOLS_VERSION"
+
+      - name: Run release unit tests and Lint
+        run: ./gradlew --no-daemon :app:testReleaseUnitTest :app:lintRelease
+
+      - name: Build and verify signed APK
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.LITESAIL_RELEASE_KEYSTORE_BASE64 }}
+          LITESAIL_RELEASE_KEY_ALIAS: ${{ secrets.LITESAIL_RELEASE_KEY_ALIAS }}
+          LITESAIL_RELEASE_STORE_PASSWORD: ${{ secrets.LITESAIL_RELEASE_STORE_PASSWORD }}
+          LITESAIL_RELEASE_KEY_PASSWORD: ${{ secrets.LITESAIL_RELEASE_KEY_PASSWORD || secrets.LITESAIL_RELEASE_STORE_PASSWORD }}
+        run: |
+          if [[ -z "$KEYSTORE_BASE64" || -z "$LITESAIL_RELEASE_KEY_ALIAS" || -z "$LITESAIL_RELEASE_STORE_PASSWORD" ]]; then
+            echo '::error::Configure the existing release signing key, alias and password in the release environment.'
+            exit 1
+          fi
+          umask 077
+          export LITESAIL_RELEASE_KEYSTORE="$RUNNER_TEMP/litesail-release.jks"
+          trap 'rm -f -- "$LITESAIL_RELEASE_KEYSTORE"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$LITESAIL_RELEASE_KEYSTORE"
+          unset KEYSTORE_BASE64
+          ./gradlew --no-daemon :app:assembleRelease
+          apk="app/build/outputs/apk/release/LiteSail-$TAG.apk"
+          tools="${ANDROID_HOME:?}/build-tools/$BUILD_TOOLS_VERSION"
+          test -s "$apk"
+          "$tools/apksigner" verify --print-certs "$apk"
+          badging=$("$tools/aapt2" dump badging "$apk")
+          expected="package: name='com.joel.litesail' versionCode='$RELEASE_VERSION_CODE' versionName='${TAG#v}'"
+          if [[ "$badging" != "$expected"$'\n'* && "$badging" != "$expected "* ]]; then
+            echo '::error::APK application ID, versionCode or versionName does not match the release.'
+            exit 1
+          fi
+
+      - name: Publish GitHub Release with APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" "app/build/outputs/apk/release/LiteSail-$TAG.apk" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "LiteSail $TAG" \
+            --notes-file "$RUNNER_TEMP/release-notes.md"

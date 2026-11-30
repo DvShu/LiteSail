@@ -28,8 +28,8 @@
 | 「发布版本：大版本」或只说「发布版本」 | `x.(y+1).0` | `0.2.0` |
 | 「发布版本：小版本」或「发布版本：bug 修复」 | `x.y.(z+1)` | `0.1.1` |
 
-1. 检查工作区、暂存区、当前分支和远程上游，检查本地及远程是否已存在目标 `vX.Y.Z` 标签；如有冲突、目标不明或缺少正式签名配置，先报告，勿覆盖标签或提交未验证的版本。签名密钥和密码只用本地配置，不写入 Git；不使用调试密钥签正式包。
-2. 更新 `app/build.gradle.kts` 的 `versionName` 和 `versionCode`（后者在旧值上 `+1`），同步文档中明确标注的当前版本。用 Gradle Wrapper 执行 `:app:testReleaseUnitTest :app:lintRelease :app:assembleRelease`，验证 Release APK 的签名、包名、版本名和版本号。构建或校验失败时停止，不提交、打标签或推送，也不把旧包或未签名包作为正式包交付。
-3. 提交本次版本改动和应纳入发布的代码（不提交 APK、签名材料或无关改动）；在发布提交上创建附注标签 `vX.Y.Z`，将当前分支推送到已配置的上游，并推送该标签。优先原子推送分支和标签；不强制推送，不覆盖已有标签，不自动发布其他标签。
-4. 提供可下载的签名 Release APK（`app/build/outputs/apk/release/LiteSail-v<versionName>.apk`）、提交哈希、标签及推送结果。根据上一发布标签以来的实际改动生成可复制的发布标题（例如 `LiteSail vX.Y.Z`）和 Markdown 更新内容；如果没有上一标签，就依据实际纳入的改动整理，不编造功能。
-5. 输出可点击的 GitHub 发布编辑页链接，预选已推送的标签，例如 `https://github.com/DvShu/LiteSail/releases/new?tag=vX.Y.Z`。由用户在默认浏览器打开后手动填写标题、粘贴更新内容、上传 APK 并发布；不自动创建 GitHub Release 或上传附件。
+1. 检查工作区、暂存区、当前分支和远程上游，确认发布工作流及正式签名配置已就绪，目标 `vX.Y.Z` 标签在本地和远程均不存在。如有冲突、目标不明或签名配置未就绪，先报告，不覆盖标签或改用调试密钥。
+2. 更新 `app/build.gradle.kts` 的 `versionName` 和 `versionCode`（后者在旧值上 `+1`），同步文档中明确标注的当前版本。依据上一发布版本以来的实际改动（首发则依据实际纳入的改动）写好中文 Markdown 更新日志。
+3. 提交本次版本改动和应纳入发布的代码，不提交 APK、签名材料或无关改动。发布提交须位于 `main` 上；用更新日志作为正文，在发布提交上创建附注标签 `vX.Y.Z`，并推送到 `origin`。优先原子推送 `main` 与目标标签；不强推，不推送其他标签。
+4. 由 `.github/workflows/release.yml` 在收到新标签后运行测试与 Lint，构建并校验签名 Release APK。成功后以 `LiteSail vX.Y.Z` 为标题、Tag 附注为正文创建 GitHub Release，并上传 `LiteSail-vX.Y.Z.apk`。本地不打正式包，无需本地 GitHub CLI，也无需用户手动填写 Release 或上传附件。普通代码推送不会触发发布。
+5. 汇报提交哈希、标签和 GitHub Actions 运行状态。确认成功后给出 `https://github.com/DvShu/LiteSail/releases/tag/vX.Y.Z`；若仍在运行或失败，给出 Actions 链接并说明，不把已推送标签等同于已发布。若只是临时故障，可修复配置后重跑原任务；不移动已推送的标签。
