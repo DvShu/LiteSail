@@ -25,6 +25,8 @@ LITESAIL_TENCENT_WEATHER_SK=替换为对应的SecretKey
 
 构建对每项配置优先读取非空的同名环境变量，再读取 `local.properties`。配置 SK 后，应用会按 [腾讯签名规则](https://lbs.qq.com/faq/serverFaq/webServiceKey) 计算并附带 `sig`。Git 会忽略 `local.properties`，构建后的 APK 包含已注入的 Key 和 SK，均可从 APK 中提取。
 
+GitHub Actions 发布时从 `release` 环境读取这两项天气配置。缺少任一项时，工作流会停止发布。
+
 应用获准使用大致位置且设备定位已开启时，普通首页会通过 [腾讯天气查询接口](https://lbs.qq.com/service/webService/webServiceGuide/weatherinfo) 显示当地实时天气。点击天气入口会在应用内打开 Bing 的「天气预报」搜索结果。没有配置 Key 或无法获取定位时，也可以使用该搜索入口。
 
 ## 源码结构
@@ -69,6 +71,8 @@ LITESAIL_TENCENT_WEATHER_SK=替换为对应的SecretKey
 | `LITESAIL_RELEASE_KEY_ALIAS` | 正式签名密钥的别名 |
 | `LITESAIL_RELEASE_STORE_PASSWORD` | 密钥库密码 |
 | `LITESAIL_RELEASE_KEY_PASSWORD` | 密钥密码（仅当与密钥库密码不同时需要） |
+| `LITESAIL_TENCENT_WEATHER_KEY` | 首页实时天气使用的腾讯位置服务 WebService Key |
+| `LITESAIL_TENCENT_WEATHER_SK` | 与天气 Key 对应的腾讯签名密钥 |
 
 Base64 不是加密：签名材料只放在 Secrets 中，不提交到 Git，也不发到聊天或日志中。继续使用现有正式版的签名密钥，避免已安装的版本无法覆盖升级。
 

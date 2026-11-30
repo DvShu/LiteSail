@@ -96,9 +96,15 @@ jobs:
           LITESAIL_RELEASE_KEY_ALIAS: ${{ secrets.LITESAIL_RELEASE_KEY_ALIAS }}
           LITESAIL_RELEASE_STORE_PASSWORD: ${{ secrets.LITESAIL_RELEASE_STORE_PASSWORD }}
           LITESAIL_RELEASE_KEY_PASSWORD: ${{ secrets.LITESAIL_RELEASE_KEY_PASSWORD || secrets.LITESAIL_RELEASE_STORE_PASSWORD }}
+          LITESAIL_TENCENT_WEATHER_KEY: ${{ secrets.LITESAIL_TENCENT_WEATHER_KEY }}
+          LITESAIL_TENCENT_WEATHER_SK: ${{ secrets.LITESAIL_TENCENT_WEATHER_SK }}
         run: |
           if [[ -z "$KEYSTORE_BASE64" || -z "$LITESAIL_RELEASE_KEY_ALIAS" || -z "$LITESAIL_RELEASE_STORE_PASSWORD" ]]; then
             echo '::error::Configure the existing release signing key, alias and password in the release environment.'
+            exit 1
+          fi
+          if [[ -z "$LITESAIL_TENCENT_WEATHER_KEY" || -z "$LITESAIL_TENCENT_WEATHER_SK" ]]; then
+            echo '::error::Configure LITESAIL_TENCENT_WEATHER_KEY and LITESAIL_TENCENT_WEATHER_SK in the release environment.'
             exit 1
           fi
           umask 077
