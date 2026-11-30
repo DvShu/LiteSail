@@ -63,9 +63,28 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Install Android SDK packages
+      - name: Set up Android SDK
         shell: bash
-        run: sdkmanager 'platforms;android-35' "build-tools;$BUILD_TOOLS_VERSION"
+        run: |
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          build_tools="$sdk_root/build-tools/$BUILD_TOOLS_VERSION"
+          if [[ ! -f "$sdk_root/platforms/android-35/android.jar" ||
+                ! -x "$build_tools/apksigner" || ! -x "$build_tools/aapt2" ]]; then
+            sdk_root="$RUNNER_TEMP/android-sdk"
+            archive="$RUNNER_TEMP/android-commandlinetools.zip"
+            curl --fail --silent --show-error --location --retry 3 \
+              https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip \
+              --output "$archive"
+            printf '%s  %s\n' '4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583' "$archive" |
+              sha256sum --check
+            unzip -q "$archive" -d "$RUNNER_TEMP/android-commandlinetools"
+            mkdir -p "$sdk_root/cmdline-tools"
+            mv "$RUNNER_TEMP/android-commandlinetools/cmdline-tools" "$sdk_root/cmdline-tools/latest"
+            sdkmanager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+            "$sdkmanager" --sdk_root="$sdk_root" --licenses < <(yes) >/dev/null
+            "$sdkmanager" --sdk_root="$sdk_root" 'platforms;android-35' "build-tools;$BUILD_TOOLS_VERSION" platform-tools
+          fi
+          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk_root" "$sdk_root" >> "$GITHUB_ENV"
 
       - name: Run release unit tests and Lint
         run: ./gradlew --no-daemon :app:testReleaseUnitTest :app:lintRelease

@@ -26,8 +26,8 @@ android {
         applicationId = "com.joel.litesail"
         minSdk = 35
         targetSdk = 35
-        versionCode = 14
-        versionName = "0.9.0"
+        versionCode = 15
+        versionName = "0.9.1"
         buildConfigField("String", "TENCENT_WEATHER_KEY", JsonOutput.toJson(weatherSetting("LITESAIL_TENCENT_WEATHER_KEY").get()))
         buildConfigField("String", "TENCENT_WEATHER_SK", JsonOutput.toJson(weatherSetting("LITESAIL_TENCENT_WEATHER_SK").get()))
     }
