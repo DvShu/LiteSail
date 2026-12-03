@@ -7,12 +7,12 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.PackageManager
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.view.View
 import android.widget.Toast
 import androidx.core.view.OneShotPreDrawListener
+import com.joel.litesail.BuildConfig
 import com.joel.litesail.R
 import com.joel.litesail.browser.BrowserDownloads
 import com.joel.litesail.databinding.ViewAppUpdateBinding
@@ -28,8 +28,9 @@ internal class AppUpdates(private val activity: Activity, private val downloads:
     private val manager by lazy { activity.getSystemService(DownloadManager::class.java) }
     private val downloadId get() = preferences.getLong(DOWNLOAD_ID, -1L)
     private var resumed = false
-    private var versionLoaded = false
-    private var currentVersion: String? = null
+    private var started = false
+    private var checking = false
+    private var manualCheckRequested = false
     private var availableUpdate: AppUpdate? = null
     private var dialog: BottomSheetDialog? = null
 
@@ -42,10 +43,13 @@ internal class AppUpdates(private val activity: Activity, private val downloads:
         }
     }
 
-    fun checkAfterFirstFrame(content: View) {
+    fun checkAfterFirstFrame(content: View, automatic: Boolean) {
         OneShotPreDrawListener.add(content) {
             val check = Runnable {
-                if (!activity.isFinishing && !activity.isDestroyed) check()
+                if (activity.isFinishing || activity.isDestroyed) return@Runnable
+                started = true
+                if (resumed) observeDownloadCompletion()
+                if (automatic) check()
             }
             if (content.isHardwareAccelerated) {
                 content.viewTreeObserver.registerFrameCommitCallback(check)
@@ -55,34 +59,38 @@ internal class AppUpdates(private val activity: Activity, private val downloads:
         }
     }
 
+    fun checkManually() {
+        if (showAvailableUpdate() || dialog?.isShowing == true) return
+        if (!manualCheckRequested) message(R.string.app_update_checking)
+        manualCheckRequested = true
+        check()
+    }
+
     private fun check() {
+        if (checking || dialog?.isShowing == true) return
+        checking = true
         worker.execute {
-            val version = try {
-                activity.packageManager.getPackageInfo(
-                    activity.packageName, PackageManager.PackageInfoFlags.of(0)
-                ).versionName
-            } catch (_: PackageManager.NameNotFoundException) {
-                null
-            }
+            val result = GitHubUpdates.check(BuildConfig.VERSION_NAME)
             activity.runOnUiThread {
                 if (activity.isDestroyed || activity.isFinishing) return@runOnUiThread
-                currentVersion = version
-                versionLoaded = true
-                if (resumed) observeDownloadCompletion()
-            }
-            if (version == null) return@execute
-            val update = GitHubUpdates.check(version) ?: return@execute
-            activity.runOnUiThread {
-                if (activity.isDestroyed || activity.isFinishing) return@runOnUiThread
-                availableUpdate = update
-                showAvailableUpdate()
+                val manual = manualCheckRequested
+                checking = false
+                manualCheckRequested = false
+                when (result) {
+                    is GitHubUpdates.Result.Available -> {
+                        availableUpdate = result.update
+                        showAvailableUpdate()
+                    }
+                    GitHubUpdates.Result.UpToDate -> if (manual) message(R.string.app_update_up_to_date)
+                    GitHubUpdates.Result.Unavailable -> if (manual) message(R.string.app_update_check_failed)
+                }
             }
         }
     }
 
     fun onResume() {
         resumed = true
-        if (versionLoaded) observeDownloadCompletion()
+        if (started) observeDownloadCompletion()
     }
 
     @SuppressLint("UnspecifiedRegisterReceiverFlag") // Older Android versions use the sender permission alone.
@@ -98,7 +106,7 @@ internal class AppUpdates(private val activity: Activity, private val downloads:
 
     fun onPause() {
         resumed = false
-        if (versionLoaded) activity.unregisterReceiver(completionReceiver)
+        if (started) activity.unregisterReceiver(completionReceiver)
     }
 
     fun close() {
@@ -110,14 +118,13 @@ internal class AppUpdates(private val activity: Activity, private val downloads:
         preferences.edit().putLong(DOWNLOAD_ID, id).putBoolean(COMPLETION_HANDLED, false).apply()
     }
 
-    private fun showAvailableUpdate() {
-        if (!resumed || activity.isFinishing) return
-        val update = availableUpdate ?: return
-        val version = currentVersion ?: return
+    private fun showAvailableUpdate(): Boolean {
+        if (!resumed || activity.isFinishing || dialog?.isShowing == true) return false
+        val update = availableUpdate ?: return false
         availableUpdate = null
         val sheet = BottomSheetDialog(activity, R.string.app_update_title)
         val content = ViewAppUpdateBinding.inflate(sheet.layoutInflater)
-        content.currentVersion.text = activity.getString(R.string.app_update_current_version, version.removePrefix("v"))
+        content.currentVersion.text = activity.getString(R.string.app_update_current_version, BuildConfig.VERSION_NAME)
         content.latestVersion.text = activity.getString(R.string.app_update_latest_version, update.versionName)
         update.releaseNotes?.let { notes ->
             content.releaseNotes.text = notes
@@ -132,6 +139,7 @@ internal class AppUpdates(private val activity: Activity, private val downloads:
         sheet.setOnDismissListener { if (dialog === sheet) dialog = null }
         dialog = sheet
         sheet.show()
+        return true
     }
 
     private fun startDownload(update: AppUpdate) {
@@ -159,7 +167,7 @@ internal class AppUpdates(private val activity: Activity, private val downloads:
         when (download.status) {
             DownloadManager.STATUS_SUCCESSFUL -> {
                 preferences.edit().putBoolean(COMPLETION_HANDLED, true).apply()
-                if (download.title == "LiteSail-v${currentVersion?.removePrefix("v")}.apk") return false
+                if (download.title == "LiteSail-v${BuildConfig.VERSION_NAME}.apk") return false
                 if (hasApkHeader(download.id)) {
                     dialog?.dismiss()
                     downloads.showSystemDownloads()

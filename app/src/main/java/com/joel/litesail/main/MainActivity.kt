@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -41,6 +42,7 @@ import com.joel.litesail.browser.BookmarkEditorDialog
 import com.joel.litesail.browser.BrowserAddress
 import com.joel.litesail.browser.BrowserBookmark
 import com.joel.litesail.browser.BrowserBookmarks
+import com.joel.litesail.browser.BrowserData
 import com.joel.litesail.browser.BrowserDownloads
 import com.joel.litesail.browser.BrowserHistory
 import com.joel.litesail.browser.BrowserLibraryActivity
@@ -60,12 +62,16 @@ import com.joel.litesail.databinding.ViewBrowserToolbarBinding
 import com.joel.litesail.databinding.ViewBrowserWindowsBinding
 import com.joel.litesail.databinding.ViewQrResultBinding
 import com.joel.litesail.databinding.ViewSearchPageBinding
+import com.joel.litesail.databinding.ViewSettingsBinding
 import com.joel.litesail.databinding.ViewStartPageBinding
 import com.joel.litesail.scan.ui.QrScanActivity
 import com.joel.litesail.search.SearchHistory
-import com.joel.litesail.ui.AppearanceActivity
 import com.joel.litesail.search.SearchHistoryAdapter
+import com.joel.litesail.ui.AppearanceActivity
 import com.joel.litesail.ui.BottomSheetDialog
+import com.joel.litesail.ui.FontSettingsActivity
+import com.joel.litesail.ui.SettingsPage
+import com.joel.litesail.ui.ThemeSettingsActivity
 import com.joel.litesail.update.AppUpdates
 import com.joel.litesail.weather.HomeWeather
 import java.text.NumberFormat
@@ -76,6 +82,7 @@ private const val SEARCH_FROM_BROWSER = "search_from_browser"
 private const val START_PAGE_VISIBLE = "start_page_visible"
 private const val BROWSER_WINDOWS_STATE = "browser_windows"
 private const val WINDOW_MANAGER_VISIBLE = "window_manager_visible"
+private const val SETTINGS_VISIBLE = "settings_visible"
 private const val MAX_WINDOW_PREVIEW_SIDE = 320
 private const val MAX_WINDOW_HISTORY_ENTRIES = 24
 private const val MAX_WINDOW_HISTORY_BYTES = 24 * 1024
@@ -141,6 +148,29 @@ class MainActivity : AppearanceActivity() {
         }
     }
     private val qrResultPage by qrResultView
+    private val settingsView = lazy(LazyThreadSafetyMode.NONE) {
+        val settings = ViewSettingsBinding.bind(layout.settingsStub.inflate())
+        settings.root.applyWindowInsets()
+        settings.root.accessibilityPaneTitle = getString(R.string.browser_menu_settings)
+        SettingsPage(
+            this,
+            settings,
+            onBack = ::closeSettings,
+            onAppearanceChanged = ::recreateForAppearance,
+            onOpenFontSettings = { startActivity(Intent(this, FontSettingsActivity::class.java)) },
+            onOpenThemeSettings = { startActivity(Intent(this, ThemeSettingsActivity::class.java)) },
+            onCheckUpdate = updates::checkManually,
+            onClearData = ::clearBrowsingData,
+            onRestoreDefaults = ::restoreDefaults,
+            onOpenProject = {
+                if (!BrowserData.isClearing) {
+                    closeSettings()
+                    open("https://github.com/DvShu/LiteSail")
+                }
+            }
+        )
+    }
+    private var settingsOpen = false
     private val toolbarView = lazy(LazyThreadSafetyMode.NONE) {
         ViewBrowserToolbarBinding.bind(layout.browserToolbarStub.inflate()).also(::bindToolbarControls)
     }
@@ -209,6 +239,7 @@ class MainActivity : AppearanceActivity() {
         incognitoSession = lastNonConfigurationInstance as? IncognitoSession
         downloads.restore(savedInstanceState)
         pageQrShare.restore(savedInstanceState)
+        settingsOpen = savedInstanceState?.getBoolean(SETTINGS_VISIBLE) == true
         layout = ActivityMainBinding.inflate(layoutInflater)
         updateIncognitoAppearance()
         layout.browserShell.applyWindowInsets(includeIme = true)
@@ -239,7 +270,7 @@ class MainActivity : AppearanceActivity() {
             else -> showPage(page)
         }
         if (savedInstanceState?.getBoolean(WINDOW_MANAGER_VISIBLE) == true) showWindows()
-        updates.checkAfterFirstFrame(layout.root)
+        updates.checkAfterFirstFrame(layout.root, automatic = !settingsOpen)
     }
 
     private fun View.applyWindowInsets(includeIme: Boolean = false) {
@@ -262,14 +293,15 @@ class MainActivity : AppearanceActivity() {
 
     private fun obtainWebView(): WebView? {
         webView?.let { return it }
+        if (!isIncognito && BrowserData.isClearing) return null
         IncognitoProfile.clearPreviousSessionsIfNeeded(this)
-        // Give each new WebView the selected scheme before restoring its navigation state.
-        val webContext = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val webTheme = if (isDarkMode) R.style.ThemeOverlay_LiteSail_WebView_Dark
-                else R.style.ThemeOverlay_LiteSail_WebView_Light
-            ContextThemeWrapper(this, webTheme)
-        } else {
-            this
+        val webTheme = if (isDarkMode) R.style.ThemeOverlay_LiteSail_WebView_Dark
+            else R.style.ThemeOverlay_LiteSail_WebView_Light
+        val webContext = ContextThemeWrapper(this, webTheme).apply {
+            // Keep the system font scale for web content, independent of the app interface size.
+            applyOverrideConfiguration(Configuration().apply {
+                fontScale = application.resources.configuration.fontScale
+            })
         }
         return WebView(webContext).also { view ->
             val session = incognitoSession
@@ -402,7 +434,7 @@ class MainActivity : AppearanceActivity() {
                     updateAddressLabel(pageTitle)
                     updateBrowserVisitTitle(url, pageTitle)
                 }
-                if (!isIncognito && activePage == Page.BROWSER && !isWindowManagerShowing) {
+                if (!isIncognito && activePage == Page.BROWSER && !isWindowManagerShowing && !settingsOpen) {
                     this@MainActivity.title = pageTitle ?: getString(R.string.app_name)
                 }
                 refreshCurrentPageCard()
@@ -447,6 +479,7 @@ class MainActivity : AppearanceActivity() {
         search.setOnClickListener { showSearchPage() }
         startLibrary.setOnClickListener { openLibrary() }
         startDownloads.setOnClickListener { openDownloads() }
+        startSettings.setOnClickListener { openSettings() }
         startBing.setOnClickListener { open(BrowserAddress.HOME) }
         scanQr.setOnClickListener {
             val request = if (isIncognito) INCOGNITO_QR_REQUEST else QR_REQUEST
@@ -483,8 +516,8 @@ class MainActivity : AppearanceActivity() {
                 this@MainActivity,
                 isDarkMode = isDarkMode,
                 onSwitchDisplayMode = {
-                    retainIncognitoOnRecreate = isIncognito
-                    switchDisplayMode()
+                    appearance.darkMode = !isDarkMode
+                    recreateForAppearance()
                 },
                 isWebDebugEnabled = { webDebugEnabled },
                 onWebDebugChanged = ::setWebDebugEnabled,
@@ -498,6 +531,7 @@ class MainActivity : AppearanceActivity() {
                 onSharePage = ::shareWebPage,
                 onLibrary = ::openLibrary,
                 onDownloads = ::openDownloads,
+                onSettings = ::openSettings,
                 onWindows = ::showWindows,
                 isIncognito = { isIncognito },
                 onToggleIncognito = ::toggleIncognito,
@@ -521,6 +555,47 @@ class MainActivity : AppearanceActivity() {
 
     private fun openDownloads() {
         startActivity(Intent(this, DownloadsActivity::class.java))
+    }
+
+    private fun openSettings() {
+        settingsOpen = true
+        showPage(activePage)
+    }
+
+    private fun closeSettings() {
+        if (BrowserData.isClearing) {
+            Toast.makeText(this, R.string.settings_clearing_data, Toast.LENGTH_SHORT).show()
+            return
+        }
+        settingsOpen = false
+        showPage(activePage)
+    }
+
+    private fun recreateForAppearance() {
+        retainIncognitoOnRecreate = isIncognito
+        recreate()
+    }
+
+    private fun clearBrowsingData() {
+        if (BrowserData.isClearing) return
+        regularWindows.closeAll()
+        if (!isIncognito) switchToSelectedWindow()
+        BrowserData.clear(this)
+        if (searchView.isInitialized()) refreshSearchHistory()
+        Toast.makeText(this, R.string.settings_clearing_data, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun restoreDefaults() {
+        appearance.reset()
+        if (webDebugEnabled) setWebDebugEnabled(false)
+        browserPreferences.edit().remove(WEB_DEBUG_ENABLED).remove(AD_BLOCK_ENABLED).apply()
+        requestFilter.adBlockingEnabled = true
+        Toast.makeText(this, R.string.settings_defaults_restored, Toast.LENGTH_SHORT).show()
+        if (appearanceChanged) {
+            recreateForAppearance()
+        } else {
+            settingsView.ifInitialized()?.refreshValues()
+        }
     }
 
     private fun currentWebPageUrl(): String? {
@@ -1102,14 +1177,17 @@ class MainActivity : AppearanceActivity() {
         if (page != Page.SEARCH) searchFromBrowser = false
         if (page != Page.QR_RESULT) scannedContent = null
         layout.browserShell.visibility = when {
+            settingsOpen -> View.GONE
             !isStart && !isBrowser -> View.GONE
             managingWindows -> View.INVISIBLE
             else -> View.VISIBLE
         }
         startView.showWhen(isStart)
         updateHomeWeather()
-        searchView.showWhen(page == Page.SEARCH)
-        qrResultView.showWhen(page == Page.QR_RESULT)
+        searchView.showWhen(!settingsOpen && page == Page.SEARCH)
+        qrResultView.showWhen(!settingsOpen && page == Page.QR_RESULT)
+        if (settingsOpen) settingsView.value.root.visibility = View.VISIBLE
+        else settingsView.ifInitialized()?.root?.visibility = View.GONE
         browserView.showWhen(isBrowser)
         navigationView.showWhen(isBrowser)
         if (isStart || isBrowser) {
@@ -1128,6 +1206,7 @@ class MainActivity : AppearanceActivity() {
         }
         val pageTitle = if (isBrowser) webView?.title else null
         title = when {
+            settingsOpen -> getString(R.string.browser_menu_settings)
             managingWindows -> getString(if (isIncognito) R.string.browser_incognito_windows else R.string.browser_windows_page)
             isIncognito -> getString(R.string.browser_menu_incognito)
             else -> pageTitle?.takeIf { it.isNotBlank() } ?: getString(R.string.app_name)
@@ -1141,6 +1220,7 @@ class MainActivity : AppearanceActivity() {
         val managingWindows = isWindowManagerShowing
         window.setBackgroundDrawableResource(
             when {
+                settingsOpen -> R.color.settings_background
                 managingWindows -> R.drawable.window_manager_surface
                 page == Page.START -> R.drawable.start_page_surface
                 page == Page.BROWSER -> R.color.start_page_search_surface
@@ -1341,6 +1421,7 @@ class MainActivity : AppearanceActivity() {
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onBackPressed() {
         when {
+            settingsOpen -> closeSettings()
             isWindowManagerShowing -> hideWindows()
             activePage == Page.START && isIncognito -> exitIncognito()
             activePage == Page.START -> handleHomeBack()
@@ -1361,6 +1442,8 @@ class MainActivity : AppearanceActivity() {
         resumed = true
         updateHomeWeather()
         updates.onResume()
+        if (appearanceChanged) recreateForAppearance()
+        else settingsView.ifInitialized()?.refreshValues()
     }
 
     override fun onPause() {
@@ -1380,6 +1463,7 @@ class MainActivity : AppearanceActivity() {
         super.onSaveInstanceState(outState)
         downloads.save(outState)
         pageQrShare.save(outState)
+        outState.putBoolean(SETTINGS_VISIBLE, settingsOpen)
         if (isIncognito) {
             val regularPage = if (regularWindows.selected.home) Page.START else Page.BROWSER
             outState.putString(ACTIVE_PAGE, regularPage.name)
@@ -1409,6 +1493,7 @@ class MainActivity : AppearanceActivity() {
         bookmarkEditor?.dismiss()
         clearHistoryDialog?.dismiss()
         incognitoDownloadDialog?.dismiss()
+        settingsView.ifInitialized()?.close()
         pageQrShare.close()
         releaseWebView()
         incognitoSession?.clearProfiles()
@@ -1418,7 +1503,7 @@ class MainActivity : AppearanceActivity() {
     private fun updateHomeWeather() {
         weather?.update(
             visible = !isIncognito,
-            foreground = resumed && activePage == Page.START && !isWindowManagerShowing
+            foreground = resumed && activePage == Page.START && !isWindowManagerShowing && !settingsOpen
         )
     }
 }

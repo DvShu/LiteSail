@@ -71,4 +71,11 @@
         android:layout="@layout/view_browser_windows"
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
+
+    <ViewStub
+        android:id="@+id/settings_stub"
+        android:inflatedId="@+id/settings_page"
+        android:layout="@layout/view_settings"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
 </FrameLayout>

@@ -33,10 +33,18 @@ internal class AppUpdate private constructor(tag: String, val releaseNotes: Stri
 }
 
 internal object GitHubUpdates {
-    fun check(currentVersion: String): AppUpdate? {
-        val tags = fetchJson("$REPOSITORY_API_URL/tags?per_page=1", ::JSONArray) ?: return null
-        val tag = tags.optJSONObject(0)?.optString("name") ?: return null
-        return AppUpdate.fromTag(tag, currentVersion, ::fetchReleaseNotes)
+    sealed interface Result {
+        data class Available(val update: AppUpdate) : Result
+        data object UpToDate : Result
+        data object Unavailable : Result
+    }
+
+    fun check(currentVersion: String): Result {
+        val tags = fetchJson("$REPOSITORY_API_URL/tags?per_page=1", ::JSONArray) ?: return Result.Unavailable
+        val tag = tags.optJSONObject(0)?.optString("name") ?: return Result.Unavailable
+        if (!releaseTag.matches(tag)) return Result.Unavailable
+        val update = AppUpdate.fromTag(tag, currentVersion, ::fetchReleaseNotes)
+        return if (update == null) Result.UpToDate else Result.Available(update)
     }
 
     private fun fetchReleaseNotes(tag: String): String? {

@@ -106,7 +106,6 @@
                     android:id="@+id/start_settings"
                     style="@style/Widget.LiteSail.StartShortcut"
                     android:drawableTop="@drawable/ic_menu_settings"
-                    android:enabled="false"
                     android:text="@string/browser_menu_settings" />
 
                 <Button

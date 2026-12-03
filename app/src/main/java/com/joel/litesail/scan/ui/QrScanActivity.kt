@@ -1,7 +1,6 @@
 package com.joel.litesail.scan.ui
 
 import android.Manifest
-import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -16,9 +15,10 @@ import android.widget.Toast
 import com.joel.litesail.R
 import com.joel.litesail.databinding.ActivityQrScanBinding
 import com.joel.litesail.scan.camera.QrCamera
+import com.joel.litesail.ui.AppearanceActivity
 import kotlin.math.roundToInt
 
-class QrScanActivity : Activity(), SurfaceHolder.Callback {
+class QrScanActivity : AppearanceActivity(useAppTheme = false), SurfaceHolder.Callback {
     private lateinit var binding: ActivityQrScanBinding
     private lateinit var camera: QrCamera
     private var resumed = false

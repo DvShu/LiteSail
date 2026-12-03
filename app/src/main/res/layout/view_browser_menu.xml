@@ -76,7 +76,6 @@
                 android:id="@+id/open_settings"
                 style="@style/Widget.LiteSail.BrowserMenuAction"
                 android:drawableTop="@drawable/ic_menu_settings"
-                android:enabled="false"
                 android:text="@string/browser_menu_settings" />
         </GridLayout>
     </ScrollView>

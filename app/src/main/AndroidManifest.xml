@@ -32,6 +32,14 @@
             android:exported="false"
             android:label="@string/download_task_details" />
         <activity
+            android:name=".ui.FontSettingsActivity"
+            android:exported="false"
+            android:label="@string/settings_font_title" />
+        <activity
+            android:name=".ui.ThemeSettingsActivity"
+            android:exported="false"
+            android:label="@string/settings_theme" />
+        <activity
             android:name=".scan.ui.QrScanActivity"
             android:exported="false"
             android:theme="@style/Theme.LiteSail.Scanner" />

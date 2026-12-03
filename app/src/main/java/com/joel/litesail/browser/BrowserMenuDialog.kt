@@ -19,6 +19,7 @@ internal class BrowserMenuDialog(
     private val onSharePage: (String) -> Unit,
     private val onLibrary: () -> Unit,
     private val onDownloads: () -> Unit,
+    private val onSettings: () -> Unit,
     private val onWindows: () -> Unit,
     private val isIncognito: () -> Boolean,
     private val onToggleIncognito: () -> Unit,
@@ -41,6 +42,10 @@ internal class BrowserMenuDialog(
         binding.openDownloads.setOnClickListener {
             dismiss()
             onDownloads()
+        }
+        binding.openSettings.setOnClickListener {
+            dismiss()
+            onSettings()
         }
         binding.openLibrary.setOnClickListener {
             dismiss()

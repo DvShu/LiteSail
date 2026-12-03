@@ -9,6 +9,41 @@
         <item name="liteSailAccentRipple">@color/teal_accent_ripple</item>
     </style>
 
+    <style name="Theme.LiteSail.Blue" parent="Theme.LiteSail">
+        <item name="liteSailAccent">@color/blue_accent</item>
+        <item name="liteSailOnAccent">@color/blue_on_accent</item>
+        <item name="liteSailAccentSurface">@color/blue_accent_surface</item>
+        <item name="liteSailAccentRipple">@color/blue_accent_ripple</item>
+    </style>
+
+    <style name="Theme.LiteSail.Purple" parent="Theme.LiteSail">
+        <item name="liteSailAccent">@color/purple_accent</item>
+        <item name="liteSailOnAccent">@color/purple_on_accent</item>
+        <item name="liteSailAccentSurface">@color/purple_accent_surface</item>
+        <item name="liteSailAccentRipple">@color/purple_accent_ripple</item>
+    </style>
+
+    <style name="Theme.LiteSail.Green" parent="Theme.LiteSail">
+        <item name="liteSailAccent">@color/green_accent</item>
+        <item name="liteSailOnAccent">@color/green_on_accent</item>
+        <item name="liteSailAccentSurface">@color/green_accent_surface</item>
+        <item name="liteSailAccentRipple">@color/green_accent_ripple</item>
+    </style>
+
+    <style name="Theme.LiteSail.Pink" parent="Theme.LiteSail">
+        <item name="liteSailAccent">@color/pink_accent</item>
+        <item name="liteSailOnAccent">@color/pink_on_accent</item>
+        <item name="liteSailAccentSurface">@color/pink_accent_surface</item>
+        <item name="liteSailAccentRipple">@color/pink_accent_ripple</item>
+    </style>
+
+    <style name="Theme.LiteSail.Orange" parent="Theme.LiteSail">
+        <item name="liteSailAccent">@color/orange_accent</item>
+        <item name="liteSailOnAccent">@color/orange_on_accent</item>
+        <item name="liteSailAccentSurface">@color/orange_accent_surface</item>
+        <item name="liteSailAccentRipple">@color/orange_accent_ripple</item>
+    </style>
+
     <style name="Theme.LiteSail.Scanner" parent="Theme.LiteSail.Scanner.Base" />
 
     <style name="Theme.LiteSail.BottomSheet.Base" parent="android:style/Theme.Material.Light.Dialog.NoActionBar" />
