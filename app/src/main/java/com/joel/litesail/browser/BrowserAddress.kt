@@ -1,5 +1,6 @@
 package com.joel.litesail.browser
 
+import android.icu.text.IDNA
 import java.net.URI
 import java.net.URLEncoder
 
@@ -8,8 +9,11 @@ internal object BrowserAddress {
     const val BING_SEARCH_URL_PREFIX = "https://www.bing.com/search?q="
     private val scheme = Regex("^[a-z][a-z0-9+.-]*:", RegexOption.IGNORE_CASE)
     private val hostWithPort = Regex("^[^/:?#\\s]+:[0-9]+(?:[/?#]|$)")
+    private val idna by lazy {
+        IDNA.getUTS46Instance(IDNA.NONTRANSITIONAL_TO_ASCII or IDNA.USE_STD3_RULES or IDNA.CHECK_BIDI or IDNA.CHECK_CONTEXTJ)
+    }
 
-    fun resolve(input: String, searchUrlPrefix: String = "https://www.baidu.com/s?wd="): String? {
+    fun resolve(input: String, searchUrlPrefix: String = BING_SEARCH_URL_PREFIX): String? {
         val value = input.trim()
         if (value.isEmpty()) return null
 
@@ -53,8 +57,25 @@ internal object BrowserAddress {
 
     private fun searchUrl(value: String, prefix: String): String = prefix + URLEncoder.encode(value, "UTF-8")
 
-    private fun parseWebUrl(value: String): URI? =
-        runCatching { URI(value) }.getOrNull()?.takeIf {
-            !it.host.isNullOrEmpty() && it.rawUserInfo == null && it.port in -1..65535
-        }
+    private fun parseWebUrl(value: String): URI? = runCatching {
+        val uri = URI(value)
+        if (uri.host != null) uri else withAsciiHost(uri)
+    }.getOrNull()?.takeIf {
+        !it.host.isNullOrEmpty() && it.rawUserInfo == null && it.port in -1..65535
+    }
+
+    private fun withAsciiHost(uri: URI): URI? {
+        val scheme = uri.scheme ?: return null
+        val authority = uri.rawAuthority ?: return null
+        if ('@' in authority) return null
+
+        val host = authority.substringBefore(':')
+        if (host.all { it <= '\u007f' }) return null
+
+        val info = IDNA.Info()
+        val asciiHost = idna.nameToASCII(host, StringBuilder(), info).toString()
+        if (info.hasErrors()) return null
+        val hostStart = scheme.length + "://".length
+        return URI(uri.toString().replaceRange(hostStart, hostStart + host.length, asciiHost))
+    }
 }

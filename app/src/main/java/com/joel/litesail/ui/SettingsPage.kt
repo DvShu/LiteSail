@@ -27,7 +27,7 @@ internal class SettingsPage(
     private val appearance = activity.appearance
     private val fontRow: ItemSettingsRowBinding
     private val themeRow: ItemSettingsRowBinding
-    private var dialog: BottomSheetDialog? = null
+    private val bottomSheet = BottomSheetHost()
 
     val root get() = binding.root
 
@@ -91,7 +91,7 @@ internal class SettingsPage(
     }
 
     fun close() {
-        dialog?.dismiss()
+        bottomSheet.dismiss()
     }
 
     private fun addSection(title: Int): LinearLayout {
@@ -128,7 +128,7 @@ internal class SettingsPage(
         val version = activity.getString(R.string.app_update_current_version, BuildConfig.VERSION_NAME)
         sheet.setBody(message(activity.getString(R.string.settings_about_app, version)))
         sheet.addAction(R.string.settings_project_page, onClick = onOpenProject)
-        show(sheet)
+        bottomSheet.show(sheet)
     }
 
     private fun confirm(title: Int, description: Int, action: Int, onConfirm: () -> Unit) {
@@ -136,14 +136,7 @@ internal class SettingsPage(
         sheet.setBody(message(activity.getText(description)))
         sheet.addAction(R.string.cancel)
         sheet.addAction(action, onClick = onConfirm)
-        show(sheet)
-    }
-
-    private fun show(sheet: BottomSheetDialog) {
-        close()
-        dialog = sheet
-        sheet.setOnDismissListener { if (dialog === sheet) dialog = null }
-        sheet.show()
+        bottomSheet.show(sheet)
     }
 
     private fun message(message: CharSequence) = TextView(activity).apply {

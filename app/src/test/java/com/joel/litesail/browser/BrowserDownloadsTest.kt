@@ -40,6 +40,37 @@ class BrowserDownloadsTest {
         )
     }
 
+    @Test
+    fun keepsUndatedDownloadsWithoutAddingADateHeading() {
+        val dated = record(1, "report.pdf", "2026-11-24T06:00:00Z")
+        val undated = dated.copy(id = 2, title = "undated.pdf", updatedAt = 0L)
+        assertEquals(
+            listOf(
+                DownloadHistoryRow.Day(LocalDate.of(2026, 11, 24)),
+                DownloadHistoryRow.Task(dated),
+                DownloadHistoryRow.Task(undated)
+            ),
+            downloadHistoryRows(listOf(undated, dated), "", "下载文件", ZoneOffset.UTC)
+        )
+    }
+
+    @Test
+    fun prunesMissingHiddenIdsFromBothDownloadSources() {
+        val system = record(7, "system.pdf", "2026-11-24T06:00:00Z")
+        val saved = record(-2, "saved.pdf", "2026-11-24T06:00:00Z")
+        assertEquals(
+            setOf("7", "-2"),
+            retainedHiddenDownloadIds(setOf("7", "8", "-2", "-3"), listOf(system), listOf(saved))
+        )
+    }
+
+    @Test
+    fun preservesHiddenIdsForTheSourceThatCouldNotBeQueried() {
+        val hidden = setOf("7", "-2")
+        assertEquals(setOf("7"), retainedHiddenDownloadIds(hidden, system = null, saved = emptyList()))
+        assertEquals(setOf("-2"), retainedHiddenDownloadIds(hidden, system = emptyList(), saved = null))
+    }
+
     private fun record(id: Long, title: String, timestamp: String) = BrowserDownloadRecord(
         id, title, DownloadManager.STATUS_SUCCESSFUL, 10L, 10L, Instant.parse(timestamp).toEpochMilli()
     )

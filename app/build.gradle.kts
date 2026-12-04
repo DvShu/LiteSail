@@ -20,14 +20,16 @@ fun weatherSetting(name: String) = providers.environmentVariable(name)
 
 android {
     namespace = "com.joel.litesail"
-    compileSdk = 35
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.joel.litesail"
         minSdk = 35
+        // Migrate local network access and re-test browsing before targeting Android 17.
+        //noinspection OldTargetApi
         targetSdk = 35
-        versionCode = 17
-        versionName = "0.10.0"
+        versionCode = 18
+        versionName = "0.11.0"
         buildConfigField("String", "TENCENT_WEATHER_KEY", JsonOutput.toJson(weatherSetting("LITESAIL_TENCENT_WEATHER_KEY").get()))
         buildConfigField("String", "TENCENT_WEATHER_SK", JsonOutput.toJson(weatherSetting("LITESAIL_TENCENT_WEATHER_SK").get()))
     }
@@ -55,7 +57,7 @@ android {
             signingConfig = releaseSigning
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
 
@@ -73,7 +75,9 @@ androidComponents {
 }
 
 dependencies {
+    implementation("androidx.activity:activity:1.9.3")
     implementation("androidx.webkit:webkit:1.13.0")
     implementation("com.google.zxing:core:3.5.4")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("com.ibm.icu:icu4j:75.1")
 }

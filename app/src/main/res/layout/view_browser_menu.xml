@@ -77,6 +77,13 @@
                 style="@style/Widget.LiteSail.BrowserMenuAction"
                 android:drawableTop="@drawable/ic_menu_settings"
                 android:text="@string/browser_menu_settings" />
+
+            <ToggleButton
+                android:id="@+id/video_landscape"
+                style="@style/Widget.LiteSail.BrowserMenuAction"
+                android:drawableTop="@drawable/ic_menu_video_landscape"
+                android:textOff="@string/browser_menu_video_landscape"
+                android:textOn="@string/browser_menu_video_landscape" />
         </GridLayout>
     </ScrollView>
 

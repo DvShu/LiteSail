@@ -85,7 +85,7 @@ internal class BrowserWindowManager(
 
     private fun bindWindow(row: ItemBrowserWindowBinding, window: BrowserWindows.Window) {
         val title = if (window.home) context.getString(R.string.home) else {
-            window.title?.takeIf(String::isNotBlank) ?: window.url ?: context.getString(R.string.browser_window_untitled)
+            window.title?.takeIf(String::isNotBlank) ?: window.savedUrl ?: context.getString(R.string.browser_window_untitled)
         }
         row.windowTitle.text = title
         row.root.isActivated = window === windows?.selected
@@ -116,7 +116,7 @@ internal class BrowserWindowManager(
             row.windowPreviewLabel.setBackgroundResource(R.drawable.library_site_badge)
         } else {
             if (favicon != null) row.windowPreviewIcon.setImageBitmap(favicon) else row.windowPreviewIcon.setImageResource(fallbackIcon)
-            row.windowPreviewLabel.text = window.url?.let { Uri.parse(it).host } ?: title
+            row.windowPreviewLabel.text = window.savedUrl?.let { Uri.parse(it).host } ?: title
             row.windowPreviewLabel.background = null
         }
     }

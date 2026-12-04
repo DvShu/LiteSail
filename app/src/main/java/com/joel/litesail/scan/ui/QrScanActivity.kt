@@ -4,18 +4,18 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.View
-import android.view.WindowInsets
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import com.joel.litesail.R
 import com.joel.litesail.databinding.ActivityQrScanBinding
 import com.joel.litesail.scan.camera.QrCamera
 import com.joel.litesail.ui.AppearanceActivity
+import com.joel.litesail.ui.contentInsets
 import kotlin.math.roundToInt
 
 class QrScanActivity : AppearanceActivity(useAppTheme = false), SurfaceHolder.Callback {
@@ -25,6 +25,9 @@ class QrScanActivity : AppearanceActivity(useAppTheme = false), SurfaceHolder.Ca
     private var requestedPermission = false
     private var surfaceReady = false
     private var torchEnabled = false
+    private val cameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startCameraIfReady() else showPermissionMessage()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -45,22 +48,18 @@ class QrScanActivity : AppearanceActivity(useAppTheme = false), SurfaceHolder.Ca
             }
         }
         setContentView(binding.root)
-        if (Build.VERSION.SDK_INT >= 35) {
-            binding.root.setOnApplyWindowInsetsListener { _, insets ->
-                val areas = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-                binding.qrScanHeader.setPadding(areas.left, areas.top, areas.right, 0)
-                val vertical = resources.getDimensionPixelSize(R.dimen.qr_scan_footer_vertical_padding)
-                val horizontal = resources.getDimensionPixelSize(R.dimen.qr_scan_footer_horizontal_padding)
-                binding.qrScanFooter.setPadding(
-                    areas.left + horizontal, vertical, areas.right + horizontal, areas.bottom + vertical
-                )
-                insets
-            }
+        binding.root.setOnApplyWindowInsetsListener { _, insets ->
+            val areas = insets.contentInsets()
+            binding.qrScanHeader.setPadding(areas.left, areas.top, areas.right, 0)
+            val vertical = resources.getDimensionPixelSize(R.dimen.qr_scan_footer_vertical_padding)
+            val horizontal = resources.getDimensionPixelSize(R.dimen.qr_scan_footer_horizontal_padding)
+            binding.qrScanFooter.setPadding(
+                areas.left + horizontal, vertical, areas.right + horizontal, areas.bottom + vertical
+            )
+            insets
         }
         if (camera.configuration == null) {
             showCameraError(allowRetry = false)
-        } else if (!hasCameraPermission() && !requestedPermission) {
-            startOrRequestPermission()
         }
     }
 
@@ -70,6 +69,7 @@ class QrScanActivity : AppearanceActivity(useAppTheme = false), SurfaceHolder.Ca
         if (hasCameraPermission()) {
             startCameraIfReady()
         } else if (camera.configuration != null) {
+            if (!requestedPermission) startOrRequestPermission()
             showPermissionMessage()
         }
     }
@@ -105,12 +105,6 @@ class QrScanActivity : AppearanceActivity(useAppTheme = false), SurfaceHolder.Ca
         camera.stop()
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode != CAMERA_PERMISSION_REQUEST) return
-        if (hasCameraPermission()) startCameraIfReady() else showPermissionMessage()
-    }
-
     private fun hasCameraPermission(): Boolean =
         checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
@@ -122,7 +116,7 @@ class QrScanActivity : AppearanceActivity(useAppTheme = false), SurfaceHolder.Ca
             )
             else -> {
                 requestedPermission = true
-                requestPermissions(arrayOf(Manifest.permission.CAMERA), CAMERA_PERMISSION_REQUEST)
+                cameraPermission.launch(Manifest.permission.CAMERA)
             }
         }
     }
@@ -192,6 +186,5 @@ class QrScanActivity : AppearanceActivity(useAppTheme = false), SurfaceHolder.Ca
     internal companion object {
         const val RESULT_CONTENT = "qr_content"
         private const val PERMISSION_REQUESTED = "permission_requested"
-        private const val CAMERA_PERMISSION_REQUEST = 102
     }
 }

@@ -5,12 +5,12 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.os.Build
 import android.os.Bundle
 import android.util.TypedValue
 import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
 import android.view.View
-import android.view.WindowInsets
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.RadioButton
 import com.joel.litesail.R
@@ -29,11 +29,7 @@ internal class ThemeSettingsActivity : AppearanceActivity() {
         selectedBrand = Brand.entries.firstOrNull { it.key == savedSelection } ?: appearance.brand
         binding = ActivityThemeSettingsBinding.inflate(layoutInflater)
         window.setBackgroundDrawableResource(R.color.settings_background)
-        binding.root.setOnApplyWindowInsetsListener { view, insets ->
-            val padding = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-            view.setPadding(padding.left, padding.top, padding.right, padding.bottom)
-            insets
-        }
+        binding.root.applyWindowInsets()
         setContentView(binding.root)
         binding.settingsHeader.settingsTitle.setText(R.string.settings_theme)
         with(binding.settingsHeader.settingsBack) {
@@ -80,11 +76,18 @@ internal class ThemeSettingsActivity : AppearanceActivity() {
         )
         card.root.contentDescription = getText(brand.label)
         card.root.accessibilityDelegate = object : View.AccessibilityDelegate() {
+            @Suppress("DEPRECATION")
             override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
                 super.onInitializeAccessibilityNodeInfo(host, info)
                 info.className = RadioButton::class.java.name
                 info.isCheckable = true
-                info.isChecked = host.isSelected
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+                    val checkedState = if (host.isSelected) AccessibilityNodeInfo.CHECKED_STATE_TRUE
+                        else AccessibilityNodeInfo.CHECKED_STATE_FALSE
+                    info.setChecked(checkedState)
+                } else {
+                    info.isChecked = host.isSelected
+                }
             }
         }
         card.root.setOnClickListener {

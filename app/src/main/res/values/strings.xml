@@ -48,7 +48,6 @@
     <string name="page_link">网页链接</string>
     <string name="copy_page_link">复制链接</string>
     <string name="edit_page_link">编辑链接</string>
-    <string name="page_link_copied">已复制链接</string>
     <string name="back">后退</string>
     <string name="forward">前进</string>
     <string name="home">首页</string>
@@ -67,9 +66,10 @@
     <string name="browser_menu_downloads">下载管理</string>
     <string name="download_queued">已加入下载队列</string>
     <string name="download_enqueue_failed">无法开始下载</string>
-    <string name="download_unsupported_url">此链接无法交给系统下载</string>
-    <string name="download_storage_permission_pending">请先处理存储权限请求</string>
-    <string name="download_storage_permission_denied">保存到下载目录需要存储权限</string>
+    <string name="download_unsupported_url">此链接无法下载</string>
+    <string name="download_saved">下载完成</string>
+    <string name="download_blob_interrupted">网页生成的文件下载已中断，请留在当前网页重试</string>
+    <string name="upload_file_unavailable">无法选择此文件，请重试</string>
     <string name="download_ui_unavailable">无法打开系统下载目录</string>
     <string name="download_file_open_failed">无法打开此文件</string>
     <string name="app_update_title">发现新版本</string>
@@ -141,6 +141,7 @@
     <string name="browser_incognito_no_history">无痕浏览不保存搜索记录</string>
     <string name="browser_incognito_open_failed">无法启动无痕 WebView，请更新系统 WebView 后重试。</string>
     <string name="browser_incognito_download">下载文件会保存在设备上，是否继续？</string>
+    <string name="browser_incognito_bookmark_unavailable">无痕模式下无法收藏网址</string>
     <string name="browser_menu_bookmark">收藏网址</string>
     <string name="browser_bookmark_saved">已收藏</string>
     <string name="browser_bookmark_empty">暂无书签</string>
@@ -155,6 +156,7 @@
     <string name="browser_menu_exit">退出</string>
     <string name="confirm_browser_exit">再按一次退出</string>
     <string name="browser_menu_web_debug">网页调试</string>
+    <string name="browser_menu_video_landscape">视频横播</string>
     <string name="browser_menu_ad_block">广告拦截</string>
     <string name="browser_menu_settings">设置</string>
     <string name="settings_appearance">显示与外观</string>
@@ -204,7 +206,6 @@
     <string name="browser_page_qr_save">保存至相册</string>
     <string name="browser_page_qr_saved">已保存到相册</string>
     <string name="browser_page_qr_save_failed">无法保存二维码，请重试</string>
-    <string name="browser_page_qr_storage_denied">保存二维码需要存储权限</string>
     <string name="browser_page_qr_code_too_long">网页地址过长，无法生成二维码。</string>
     <string name="browser_menu_share">分享网页</string>
     <string name="browser_menu_close">收起菜单</string>
@@ -227,7 +228,6 @@
     <string name="qr_result_website">网址</string>
     <string name="qr_result_text">文本</string>
     <string name="qr_result_copy">复制</string>
-    <string name="qr_result_copied">已复制</string>
     <string name="qr_visit_now">立即访问</string>
     <string name="qr_search_now">立即搜索</string>
 </resources>

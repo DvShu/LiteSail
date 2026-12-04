@@ -19,7 +19,24 @@ class BrowserHistoryTest {
                 BrowserLibraryRow.Visit(titleMatch),
                 BrowserLibraryRow.Visit(urlMatch)
             ),
-            browserHistoryRows(listOf(titleMatch, urlMatch, unrelated), "litesail", ZoneOffset.ofHours(8))
+            browserHistoryRows(
+                listOf(titleMatch, urlMatch, unrelated).filter { matchesPage(it.title, it.url, "litesail") },
+                ZoneOffset.ofHours(8)
+            )
+        )
+    }
+
+    @Test
+    fun nextPageContinuesThePreviousDaysGroup() {
+        val sameDay = visit("https://example.org/first", "First", "2026-11-24T06:00:00Z")
+        val earlierDay = visit("https://example.org/second", "Second", "2026-11-23T04:00:00Z")
+        assertEquals(
+            listOf(
+                BrowserLibraryRow.Visit(sameDay),
+                BrowserLibraryRow.Day(LocalDate.of(2026, 11, 23)),
+                BrowserLibraryRow.Visit(earlierDay)
+            ),
+            browserHistoryRows(listOf(sameDay, earlierDay), ZoneOffset.ofHours(8), LocalDate.of(2026, 11, 24))
         )
     }
 

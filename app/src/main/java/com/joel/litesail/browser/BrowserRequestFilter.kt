@@ -12,7 +12,7 @@ internal class BrowserRequestFilter(adBlockingEnabled: Boolean) {
 
     fun blocksResource(scheme: String?, host: String?, isMainFrame: Boolean): Boolean =
         adBlockingEnabled && !isMainFrame && BrowserAddress.isWebScheme(scheme) &&
-            host?.removeSuffix(".")?.lowercase() in adHosts
+            host != null && matchesAdHost(host)
 
     fun intercept(request: WebResourceRequest): WebResourceResponse? {
         val url = request.url
@@ -28,11 +28,20 @@ internal class BrowserRequestFilter(adBlockingEnabled: Boolean) {
         )
     }
 
+    private fun matchesAdHost(host: String): Boolean {
+        var suffix = host.removeSuffix(".").lowercase()
+        while (suffix.isNotEmpty()) {
+            if (suffix in adHosts) return true
+            suffix = suffix.substringAfter('.', missingDelimiterValue = "")
+        }
+        return false
+    }
+
     private companion object {
         val blockedHeaders = mapOf("Cache-Control" to "no-store")
         val emptyBody = ByteArray(0)
 
-        // Selected exact hosts from AdAway. Attribution is in assets/licenses/adaway-notice.txt.
+        // Selected hosts from AdAway. Attribution is in assets/licenses/adaway-notice.txt.
         val adHosts = setOf(
             "acdn.adnxs.com",
             "b.adnxs.com",

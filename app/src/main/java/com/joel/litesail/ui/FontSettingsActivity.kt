@@ -3,7 +3,6 @@ package com.joel.litesail.ui
 import android.content.res.Configuration
 import android.os.Bundle
 import android.util.TypedValue
-import android.view.WindowInsets
 import android.widget.SeekBar
 import com.joel.litesail.R
 import com.joel.litesail.databinding.ActivityFontSettingsBinding
@@ -15,11 +14,7 @@ internal class FontSettingsActivity : AppearanceActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityFontSettingsBinding.inflate(layoutInflater)
         window.setBackgroundDrawableResource(R.color.settings_background)
-        binding.root.setOnApplyWindowInsetsListener { view, insets ->
-            val padding = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-            view.setPadding(padding.left, padding.top, padding.right, padding.bottom)
-            insets
-        }
+        binding.root.applyWindowInsets()
         setContentView(binding.root)
         binding.settingsHeader.settingsTitle.setText(R.string.settings_font_title)
         binding.settingsHeader.settingsBack.setOnClickListener { finish() }

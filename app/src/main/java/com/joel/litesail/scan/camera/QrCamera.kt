@@ -9,6 +9,8 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.params.OutputConfiguration
+import android.hardware.camera2.params.SessionConfiguration
 import android.media.ImageReader
 import android.os.Handler
 import android.os.HandlerThread
@@ -18,6 +20,7 @@ import android.util.Size
 import android.view.Surface
 import android.view.SurfaceHolder
 import com.joel.litesail.scan.decoder.QrDecoder
+import java.util.concurrent.Executor
 import kotlin.math.abs
 
 /** The camera and session are managed on the main thread. Frames are decoded on a worker. */
@@ -121,7 +124,6 @@ internal class QrCamera(
         }
     }
 
-    @Suppress("DEPRECATION") // The Surface-list overload supports API 26 and 27.
     private fun startPreview(capture: Stream, device: CameraDevice, focusMode: Int?) {
         try {
             val frameSurface = capture.reader.surface
@@ -130,7 +132,7 @@ internal class QrCamera(
                 addTarget(frameSurface)
                 focusMode?.let { set(CaptureRequest.CONTROL_AF_MODE, it) }
             }
-            device.createCaptureSession(listOf(capture.preview, frameSurface), object : CameraCaptureSession.StateCallback() {
+            val callback = object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(session: CameraCaptureSession) {
                     if (stream !== capture) {
                         session.close()
@@ -152,7 +154,15 @@ internal class QrCamera(
                     session.close()
                     fail(capture)
                 }
-            }, main)
+            }
+            device.createCaptureSession(
+                SessionConfiguration(
+                    SessionConfiguration.SESSION_REGULAR,
+                    listOf(OutputConfiguration(capture.preview), OutputConfiguration(frameSurface)),
+                    Executor { main.post(it) },
+                    callback
+                )
+            )
         } catch (_: CameraAccessException) {
             fail(capture)
         } catch (_: IllegalArgumentException) {

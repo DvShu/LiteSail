@@ -1,13 +1,11 @@
 package com.joel.litesail.update
 
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.DownloadManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.view.View
 import android.widget.Toast
@@ -21,7 +19,7 @@ import java.io.IOException
 import java.util.concurrent.Executors
 
 internal class AppUpdates(private val activity: Activity, private val downloads: BrowserDownloads) {
-    private data class TrackedDownload(val id: Long, val title: String?, val status: Int)
+    private data class TrackedDownload(val id: Long, val tag: String, val status: Int)
 
     private val worker = Executors.newSingleThreadExecutor()
     private val preferences by lazy { activity.getSharedPreferences("app_updates", Context.MODE_PRIVATE) }
@@ -93,14 +91,9 @@ internal class AppUpdates(private val activity: Activity, private val downloads:
         if (started) observeDownloadCompletion()
     }
 
-    @SuppressLint("UnspecifiedRegisterReceiverFlag") // Older Android versions use the sender permission alone.
     private fun observeDownloadCompletion() {
         val filter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            activity.registerReceiver(completionReceiver, filter, COMPLETION_PERMISSION, null, Context.RECEIVER_EXPORTED)
-        } else {
-            activity.registerReceiver(completionReceiver, filter, COMPLETION_PERMISSION, null)
-        }
+        activity.registerReceiver(completionReceiver, filter, COMPLETION_PERMISSION, null, Context.RECEIVER_EXPORTED)
         if (!checkDownloadCompletion()) showAvailableUpdate()
     }
 
@@ -112,10 +105,6 @@ internal class AppUpdates(private val activity: Activity, private val downloads:
     fun close() {
         worker.shutdownNow()
         dialog?.dismiss()
-    }
-
-    fun onDownloadQueued(id: Long) {
-        preferences.edit().putLong(DOWNLOAD_ID, id).putBoolean(COMPLETION_HANDLED, false).apply()
     }
 
     private fun showAvailableUpdate(): Boolean {
@@ -143,13 +132,13 @@ internal class AppUpdates(private val activity: Activity, private val downloads:
     }
 
     private fun startDownload(update: AppUpdate) {
-        val existing = trackedDownload()
+        val existing = trackedDownload()?.takeIf { it.tag == update.tag }
         when (existing?.status) {
             DownloadManager.STATUS_PENDING, DownloadManager.STATUS_RUNNING, DownloadManager.STATUS_PAUSED -> {
                 message(R.string.app_update_downloading)
                 return
             }
-            DownloadManager.STATUS_SUCCESSFUL -> if (existing.title == update.fileName) {
+            DownloadManager.STATUS_SUCCESSFUL -> {
                 if (hasApkHeader(existing.id)) {
                     preferences.edit().putBoolean(COMPLETION_HANDLED, true).apply()
                     downloads.showSystemDownloads()
@@ -158,16 +147,24 @@ internal class AppUpdates(private val activity: Activity, private val downloads:
                 removeDownload(existing.id)
             }
         }
-        downloads.startAppUpdate(update.downloadUrl, update.fileName)
+        val id = downloads.startAppUpdate(update.downloadUrl, update.fileName) ?: return
+        preferences.edit()
+            .putLong(DOWNLOAD_ID, id)
+            .putString(DOWNLOAD_TAG, update.tag)
+            .putBoolean(COMPLETION_HANDLED, false)
+            .apply()
     }
 
     private fun checkDownloadCompletion(): Boolean {
         if (!resumed || activity.isFinishing || preferences.getBoolean(COMPLETION_HANDLED, false)) return false
         val download = trackedDownload() ?: return false
+        if (AppUpdate.fromTag(download.tag, BuildConfig.VERSION_NAME) == null) {
+            preferences.edit().putBoolean(COMPLETION_HANDLED, true).apply()
+            return false
+        }
         when (download.status) {
             DownloadManager.STATUS_SUCCESSFUL -> {
                 preferences.edit().putBoolean(COMPLETION_HANDLED, true).apply()
-                if (download.title == "LiteSail-v${BuildConfig.VERSION_NAME}.apk") return false
                 if (hasApkHeader(download.id)) {
                     dialog?.dismiss()
                     downloads.showSystemDownloads()
@@ -189,9 +186,12 @@ internal class AppUpdates(private val activity: Activity, private val downloads:
         return try {
             manager?.query(DownloadManager.Query().setFilterById(id))?.use { cursor ->
                 if (!cursor.moveToFirst()) return null
+                // Older builds persisted only the task ID. A permanent redirect can also replace its URI.
+                val source = cursor.getString(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_URI))
+                val title = cursor.getString(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE))
                 TrackedDownload(
                     id,
-                    cursor.getString(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE)),
+                    AppUpdate.trackedTag(preferences.getString(DOWNLOAD_TAG, null), source, title) ?: return null,
                     cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
                 )
             }
@@ -229,6 +229,7 @@ internal class AppUpdates(private val activity: Activity, private val downloads:
     private companion object {
         const val COMPLETION_PERMISSION = "android.permission.SEND_DOWNLOAD_COMPLETED_INTENTS"
         const val DOWNLOAD_ID = "download_id"
+        const val DOWNLOAD_TAG = "download_tag"
         const val COMPLETION_HANDLED = "completion_handled"
         val RELEASE_NOTES_HEADING = Regex("""(?m)^[ \t]{0,3}#{1,6}[ \t]+""")
         val RELEASE_NOTES_BULLET = Regex("""(?m)^([ \t]*)[-+*][ \t]+""")

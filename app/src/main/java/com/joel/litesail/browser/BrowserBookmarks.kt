@@ -12,6 +12,26 @@ internal data class BrowserBookmark(val url: String, val title: String)
 
 internal class BrowserBookmarks(context: Context) {
     private val preferences = context.getSharedPreferences("browser_bookmarks", Context.MODE_PRIVATE)
+    private val faviconPreferences = context.getSharedPreferences("bookmark_favicons", Context.MODE_PRIVATE)
+
+    init {
+        migrateFavicons()
+    }
+
+    // Favicons used to share the title file, where entries() had to deserialize every Base64 icon.
+    private fun migrateFavicons() {
+        val stored = preferences.all.entries.filter { it.key.startsWith(FAVICON_KEY_PREFIX) }
+        if (stored.isEmpty()) return
+        val moved = faviconPreferences.edit()
+        val removed = preferences.edit()
+        for (entry in stored) {
+            val value = entry.value
+            if (value is String) moved.putString(entry.key.removePrefix(FAVICON_KEY_PREFIX), value)
+            removed.remove(entry.key)
+        }
+        moved.apply()
+        removed.apply()
+    }
 
     fun entries(): List<BrowserBookmark> = preferences.all.mapNotNull { (url, title) ->
         if (title is String && BrowserAddress.isWebUrl(url)) BrowserBookmark(url, title) else null
@@ -35,7 +55,8 @@ internal class BrowserBookmarks(context: Context) {
 
     fun remove(url: String) {
         pendingFavicons.remove(url)
-        preferences.edit().remove(url).remove(faviconKey(url)).apply()
+        preferences.edit().remove(url).apply()
+        faviconPreferences.edit().remove(url).apply()
     }
 
     fun updateFavicon(url: String, icon: Bitmap) {
@@ -47,16 +68,15 @@ internal class BrowserBookmarks(context: Context) {
             main.post {
                 if (pendingFavicons[url] !== request) return@post
                 pendingFavicons.remove(url)
-                val key = faviconKey(url)
-                if (encoded != null && preferences.getString(key, null) != encoded) {
-                    preferences.edit().putString(key, encoded).apply()
+                if (encoded != null && faviconPreferences.getString(url, null) != encoded) {
+                    faviconPreferences.edit().putString(url, encoded).apply()
                 }
             }
         }
     }
 
     fun favicon(url: String): ByteArray? {
-        val encoded = preferences.getString(faviconKey(url), null) ?: return null
+        val encoded = faviconPreferences.getString(url, null) ?: return null
         return try {
             Base64.decode(encoded, Base64.NO_WRAP)
         } catch (_: IllegalArgumentException) {
@@ -65,17 +85,15 @@ internal class BrowserBookmarks(context: Context) {
     }
 
     private fun displayName(url: String, title: String?): String =
-        title?.filterNot(Char::isISOControl)?.trim()?.takeIf(String::isNotEmpty) ?: url
+        sanitizePageTitle(title) ?: url
 
     fun observeFavicons(onChanged: () -> Unit): AutoCloseable {
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key?.startsWith(FAVICON_KEY_PREFIX) == true) onChanged()
+            if (key != null) onChanged()
         }
-        preferences.registerOnSharedPreferenceChangeListener(listener)
-        return AutoCloseable { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
+        faviconPreferences.registerOnSharedPreferenceChangeListener(listener)
+        return AutoCloseable { faviconPreferences.unregisterOnSharedPreferenceChangeListener(listener) }
     }
-
-    private fun faviconKey(url: String) = "$FAVICON_KEY_PREFIX$url"
 
     private companion object {
         const val FAVICON_KEY_PREFIX = "favicon:"

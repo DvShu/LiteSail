@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:focusableInTouchMode="true"
@@ -120,6 +121,7 @@
         android:layout_height="0dp"
         android:layout_weight="1">
 
+        <!-- MainActivity inserts the current WebView below this error overlay. -->
         <LinearLayout
             android:id="@+id/page_error"
             android:layout_width="match_parent"
@@ -129,7 +131,8 @@
             android:gravity="center"
             android:orientation="vertical"
             android:padding="24dp"
-            android:visibility="gone">
+            android:visibility="gone"
+            tools:ignore="UselessParent">
 
             <TextView
                 android:layout_width="wrap_content"

@@ -10,6 +10,85 @@ import org.junit.Test
 
 class BrowserWindowsTest {
     @Test
+    fun checkpointOnlySuppliesHistoryForItsSavedAddress() {
+        val firstUrl = "https://example.org/first"
+        val latestUrl = "https://example.org/latest"
+        val oldCheckpoint = BrowserWindows.HistoryCheckpoint(firstUrl, "saved history")
+
+        assertNull(oldCheckpoint.forAddress(latestUrl))
+        assertEquals("saved history", oldCheckpoint.forAddress(firstUrl))
+    }
+
+    @Test
+    fun remembersTheLoadedPageAndCapturesPreviewsOnlyWhenAllowed() {
+        val url = "https://example.org/"
+        val window = BrowserWindows().selected
+        val page = BrowserPageState().apply { updateAddress(url) }
+        val memory = window.rememberPage(
+            page, hasBrowserPage = true, loadedPage = BrowserWindows.LoadedPage(url) { "Page title" }, saveHistory = true
+        )
+        assertFalse(window.home)
+        assertEquals(url, window.url)
+        assertEquals("Page title", window.title)
+        assertTrue(memory.rememberVisuals)
+        assertTrue(memory.saveHistory)
+        assertEquals(url, memory.historyUrl)
+        assertTrue(memory.shouldCapturePreview(requested = true, incognito = false) { false })
+        assertFalse(memory.shouldCapturePreview(requested = true, incognito = false) { true })
+        assertFalse(memory.shouldCapturePreview(requested = true, incognito = true) { error("Incognito does not capture previews") })
+        assertFalse(memory.shouldCapturePreview(requested = false, incognito = false) { error("No preview was requested") })
+    }
+
+    @Test
+    fun keepsTheSavedTitleWhenTheLivePageIsMissingStaleOrFailed() {
+        val url = "https://example.org/"
+        val window = BrowserWindows().selected
+        val page = BrowserPageState().apply { updateAddress(url) }
+        window.rememberAddress(url, "Saved title")
+        val stale = window.rememberPage(
+            page, hasBrowserPage = true,
+            loadedPage = BrowserWindows.LoadedPage("https://example.org/other") { error("Stale title") }, saveHistory = true
+        )
+        assertEquals("Saved title", window.title)
+        assertFalse(stale.rememberVisuals)
+
+        page.markLoadError(url)
+        val failed = window.rememberPage(
+            page, hasBrowserPage = true,
+            loadedPage = BrowserWindows.LoadedPage(url) { error("Failed page title") }, saveHistory = true
+        )
+        assertEquals("Saved title", window.title)
+        assertFalse(failed.rememberVisuals)
+        assertTrue(failed.saveHistory)
+        assertNull(failed.historyUrl)
+
+        val withoutWebView = window.rememberPage(page, hasBrowserPage = false, loadedPage = null, saveHistory = true)
+        assertTrue(window.home)
+        assertEquals("Saved title", window.title)
+        assertFalse(withoutWebView.rememberVisuals)
+        assertFalse(withoutWebView.saveHistory)
+    }
+
+    @Test
+    fun switchingBackToALongAddressWithoutACheckpointKeepsItsReloadUrl() {
+        val url = "https://example.org/" + "x".repeat(9_000)
+        val windows = BrowserWindows()
+        val window = windows.selected
+        val page = BrowserPageState().apply { updateAddress(url) }
+        val memory = window.rememberPage(
+            page, hasBrowserPage = true, loadedPage = BrowserWindows.LoadedPage(url) { "Page title" }, saveHistory = false
+        )
+        assertTrue(windows.add())
+        assertTrue(windows.select(0))
+        assertFalse(windows.selected.home)
+        assertNull(windows.selected.history)
+        assertEquals(url, windows.selected.url)
+        assertNull(windows.selected.savedUrl)
+        assertFalse(memory.rememberVisuals)
+        assertFalse(memory.saveHistory)
+    }
+
+    @Test
     fun capsWindowCountAndKeepsSelectionWhenFull() {
         val windows = BrowserWindows()
         repeat(BrowserWindows.LIMIT - 1) { assertTrue(windows.add()) }
@@ -54,11 +133,11 @@ class BrowserWindowsTest {
     fun retainsSmallAddressesAndBoundsLargeMetadata() {
         val window = BrowserWindows().selected
         window.rememberAddress("https://example.org/", "x".repeat(1_000))
-        assertEquals("https://example.org/", window.url)
+        assertEquals("https://example.org/", window.savedUrl)
         assertEquals(256, window.title?.length)
 
         window.rememberAddress("https://example.org/" + "x".repeat(9_000), null)
-        assertNull(window.url)
+        assertNull(window.savedUrl)
     }
 
     @Test

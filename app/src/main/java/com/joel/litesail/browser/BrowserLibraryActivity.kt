@@ -1,32 +1,31 @@
 package com.joel.litesail.browser
 
 import android.content.Intent
-import android.graphics.BitmapFactory
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.View
 import android.view.ViewGroup
-import android.view.WindowInsets
 import android.view.WindowManager.LayoutParams.FLAG_SECURE
 import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputMethodManager
+import android.widget.AbsListView
 import android.widget.BaseAdapter
 import android.widget.Toast
 import com.joel.litesail.R
 import com.joel.litesail.databinding.ActivityBrowserLibraryBinding
 import com.joel.litesail.databinding.ItemBrowserBookmarkBinding
 import com.joel.litesail.databinding.ItemBrowserVisitBinding
-import com.joel.litesail.databinding.ItemListDateBinding
 import com.joel.litesail.databinding.ViewLibrarySiteIconBinding
 import com.joel.litesail.ui.AppearanceActivity
 import com.joel.litesail.ui.BottomSheetDialog
+import com.joel.litesail.ui.BottomSheetHost
+import com.joel.litesail.ui.ListDateHeader
+import com.joel.litesail.ui.applyWindowInsets
+import com.joel.litesail.ui.groupRowsByDate
+import com.joel.litesail.ui.hideKeyboard
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import java.util.Date
 
 class BrowserLibraryActivity : AppearanceActivity() {
@@ -34,14 +33,20 @@ class BrowserLibraryActivity : AppearanceActivity() {
     private lateinit var adapter: LibraryAdapter
     private val bookmarks by lazy { BrowserBookmarks(this) }
     private var savedPages = emptyList<BrowserBookmark>()
-    private var history: BrowserHistorySnapshot? = null
+    private var historyRows = emptyList<BrowserLibraryRow>()
+    private val historyFavicons = mutableMapOf<String, ByteArray>()
+    private var nextHistoryPage: BrowserHistoryPageKey? = null
+    private var historyHasEntries = false
     private var historyEmptyMessage = R.string.browser_history_loading
+    private var historyRequestId = 0
+    private var historyLoading = false
+    private var resumed = false
     private var clearingHistory = false
-    private var sheet: BottomSheetDialog? = null
+    private val bottomSheet = BottomSheetHost()
     private var faviconObserver: AutoCloseable? = null
+    private val loadHistorySearch = Runnable { loadHistoryPage() }
 
     private val showingBookmarks get() = binding.libraryTabs.checkedRadioButtonId == R.id.library_bookmarks
-    private val visits get() = history?.visits.orEmpty()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -54,14 +59,7 @@ class BrowserLibraryActivity : AppearanceActivity() {
             }
         }
         setContentView(binding.root)
-        if (Build.VERSION.SDK_INT >= 35) {
-            binding.root.setOnApplyWindowInsetsListener { view, insets ->
-                val areas = WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime()
-                val padding = insets.getInsets(areas)
-                view.setPadding(padding.left, padding.top, padding.right, padding.bottom)
-                insets
-            }
-        }
+        binding.root.applyWindowInsets(includeIme = true)
         adapter = LibraryAdapter()
         binding.libraryList.itemsCanFocus = true
         binding.libraryList.emptyView = binding.libraryMessage
@@ -70,23 +68,41 @@ class BrowserLibraryActivity : AppearanceActivity() {
             val row = adapter.getItem(position) as? BrowserLibraryRow.Visit ?: return@setOnItemClickListener
             openPage(row.entry.url)
         }
+        binding.libraryList.setOnScrollListener(object : AbsListView.OnScrollListener {
+            override fun onScrollStateChanged(view: AbsListView, scrollState: Int) = Unit
+
+            override fun onScroll(view: AbsListView, firstVisibleItem: Int, visibleItemCount: Int, totalItemCount: Int) {
+                if (visibleItemCount > 0 && firstVisibleItem + visibleItemCount >= totalItemCount - HISTORY_PREFETCH_ROWS) {
+                    nextHistoryPage?.let(::loadHistoryPage)
+                }
+            }
+        })
         binding.libraryBack.setOnClickListener { finish() }
         binding.clearBrowsingHistory.setOnClickListener { confirmClearHistory() }
         binding.libraryTabs.check(
             if (savedInstanceState?.getBoolean(BOOKMARKS_SELECTED) == true) R.id.library_bookmarks else R.id.library_history
         )
         binding.libraryTabs.setOnCheckedChangeListener { _, _ ->
-            renderList()
+            loadSelectedTab()
             binding.libraryList.setSelection(0)
         }
         binding.librarySearch.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = renderList()
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                if (showingBookmarks) {
+                    renderList()
+                    return
+                }
+                resetHistory()
+                renderList()
+                binding.libraryList.setSelection(0)
+                if (resumed) binding.librarySearch.postDelayed(loadHistorySearch, HISTORY_SEARCH_DELAY_MS)
+            }
             override fun afterTextChanged(s: Editable?) = Unit
         })
         binding.librarySearch.setOnEditorActionListener { _, action, _ ->
             if (action != EditorInfo.IME_ACTION_SEARCH) return@setOnEditorActionListener false
-            hideKeyboard()
+            binding.root.hideKeyboard()
             true
         }
         renderList()
@@ -94,17 +110,17 @@ class BrowserLibraryActivity : AppearanceActivity() {
 
     override fun onResume() {
         super.onResume()
-        faviconObserver = bookmarks.observeFavicons { if (showingBookmarks) renderList() }
-        refreshBookmarks()
-        BrowserHistory.read(this) { snapshot ->
-            if (isFinishing || isDestroyed) return@read
-            history = snapshot
-            historyEmptyMessage = if (snapshot == null) R.string.browser_history_unavailable else R.string.browser_history_empty
-            renderList()
+        resumed = true
+        faviconObserver = bookmarks.observeFavicons {
+            BrowserFavicon.invalidateCachedIcons()
+            if (showingBookmarks) renderList()
         }
+        loadSelectedTab()
     }
 
     override fun onPause() {
+        resumed = false
+        invalidateHistoryLoad()
         faviconObserver?.close()
         faviconObserver = null
         super.onPause()
@@ -116,8 +132,65 @@ class BrowserLibraryActivity : AppearanceActivity() {
     }
 
     override fun onDestroy() {
-        sheet?.dismiss()
+        bottomSheet.dismiss()
         super.onDestroy()
+    }
+
+    private fun loadSelectedTab() {
+        resetHistory()
+        if (showingBookmarks) {
+            refreshBookmarks()
+        } else {
+            loadHistoryPage()
+            renderList()
+        }
+    }
+
+    private fun invalidateHistoryLoad() {
+        binding.librarySearch.removeCallbacks(loadHistorySearch)
+        historyRequestId++
+        historyLoading = false
+    }
+
+    private fun resetHistory() {
+        invalidateHistoryLoad()
+        historyRows = emptyList()
+        historyFavicons.clear()
+        nextHistoryPage = null
+        historyHasEntries = false
+        historyEmptyMessage = R.string.browser_history_loading
+    }
+
+    private fun loadHistoryPage(before: BrowserHistoryPageKey? = null) {
+        if (!resumed || showingBookmarks || historyLoading || clearingHistory) return
+        historyLoading = true
+        val requestId = ++historyRequestId
+        val query = binding.librarySearch.text.toString().trim()
+        BrowserHistory.readPage(this, query, before) { page ->
+            if (requestId != historyRequestId || isFinishing || isDestroyed) return@readPage
+            historyLoading = false
+            if (page == null && before != null) {
+                Toast.makeText(this, R.string.browser_history_unavailable, Toast.LENGTH_SHORT).show()
+                return@readPage
+            }
+            if (page == null) {
+                historyEmptyMessage = R.string.browser_history_unavailable
+            } else {
+                val zone = ZoneId.systemDefault()
+                val previousVisit = (historyRows.lastOrNull() as? BrowserLibraryRow.Visit)?.entry
+                val previousDay = previousVisit?.let { browserVisitDate(it.visitedAt, zone) }
+                historyRows = historyRows + browserHistoryRows(page.visits, zone, previousDay)
+                historyFavicons.putAll(page.favicons)
+                nextHistoryPage = page.next
+                historyHasEntries = page.hasHistory
+                historyEmptyMessage = if (historyHasEntries) {
+                    R.string.browser_library_no_matches
+                } else {
+                    R.string.browser_history_empty
+                }
+            }
+            renderList()
+        }
     }
 
     private fun refreshBookmarks() {
@@ -130,15 +203,15 @@ class BrowserLibraryActivity : AppearanceActivity() {
         val isBookmarks = showingBookmarks
         binding.librarySearch.setHint(if (isBookmarks) R.string.browser_bookmark_search else R.string.browser_history_search)
         binding.clearBrowsingHistory.visibility = if (isBookmarks) View.GONE else View.VISIBLE
-        binding.clearBrowsingHistory.isEnabled = visits.isNotEmpty() && !clearingHistory
+        binding.clearBrowsingHistory.isEnabled = historyHasEntries && !clearingHistory
         val rows = if (isBookmarks) {
             savedPages.filter { matchesPage(it.title, it.url, query) }.map { BrowserLibraryRow.Bookmark(it) }
         } else {
-            browserHistoryRows(visits, query)
+            historyRows
         }
         val message = when {
             isBookmarks && savedPages.isEmpty() -> R.string.browser_bookmark_empty
-            !isBookmarks && visits.isEmpty() -> historyEmptyMessage
+            !isBookmarks -> historyEmptyMessage
             else -> R.string.browser_library_no_matches
         }
         binding.libraryMessage.setText(message)
@@ -151,40 +224,31 @@ class BrowserLibraryActivity : AppearanceActivity() {
     }
 
     private fun confirmClearHistory() {
-        hideKeyboard()
+        binding.root.hideKeyboard()
         val dialog = BottomSheetDialog(this, R.string.browser_history_confirm_clear)
         dialog.addAction(R.string.cancel)
         dialog.addAction(R.string.clear_search_history) {
             clearingHistory = true
+            invalidateHistoryLoad()
             renderList()
             BrowserHistory.clear(this) { cleared ->
                 if (isFinishing || isDestroyed) return@clear
                 clearingHistory = false
                 if (cleared) {
-                    history = null
+                    resetHistory()
                     historyEmptyMessage = R.string.browser_history_empty
+                    renderList()
                 } else {
                     Toast.makeText(this, R.string.browser_history_clear_failed, Toast.LENGTH_SHORT).show()
+                    loadSelectedTab()
                 }
-                renderList()
             }
         }
-        showSheet(dialog)
-    }
-
-    private fun showSheet(dialog: BottomSheetDialog) {
-        sheet?.dismiss()
-        sheet = dialog
-        dialog.setOnDismissListener { if (sheet === dialog) sheet = null }
-        dialog.show()
-    }
-
-    private fun hideKeyboard() {
-        getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(binding.root.windowToken, 0)
+        bottomSheet.show(dialog)
     }
 
     private fun ViewLibrarySiteIconBinding.bindIcon(url: String, encoded: ByteArray?) {
-        val icon = encoded?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+        val icon = encoded?.let { BrowserFavicon.decodeCached(url, it) }
         siteFavicon.setImageBitmap(icon)
         siteInitial.visibility = if (icon == null) View.VISIBLE else View.GONE
         if (icon == null) {
@@ -194,8 +258,7 @@ class BrowserLibraryActivity : AppearanceActivity() {
 
     private inner class LibraryAdapter : BaseAdapter() {
         private var rows = emptyList<BrowserLibraryRow>()
-        private val dateFormat = DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG)
-            .withLocale(resources.configuration.locales[0])
+        private val dateHeader = ListDateHeader(layoutInflater)
         private val timeFormat = android.text.format.DateFormat.getTimeFormat(this@BrowserLibraryActivity)
 
         fun replaceRows(newRows: List<BrowserLibraryRow>) {
@@ -220,15 +283,13 @@ class BrowserLibraryActivity : AppearanceActivity() {
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View = when (val row = getItem(position)) {
             is BrowserLibraryRow.Day -> {
-                val item = convertView?.let(ItemListDateBinding::bind)
-                    ?: ItemListDateBinding.inflate(layoutInflater, parent, false)
                 val today = LocalDate.now()
-                item.root.text = when (row.date) {
+                val label = when (row.date) {
                     today -> getString(R.string.browser_history_today)
                     today.minusDays(1) -> getString(R.string.browser_history_yesterday)
-                    else -> dateFormat.format(row.date)
+                    else -> null
                 }
-                item.root
+                dateHeader.bind(row.date, convertView, parent, label)
             }
             is BrowserLibraryRow.Visit -> {
                 val item = convertView?.let(ItemBrowserVisitBinding::bind)
@@ -237,7 +298,7 @@ class BrowserLibraryActivity : AppearanceActivity() {
                 item.visitTitle.text = visit.title
                 item.visitUrl.text = visit.url
                 item.visitTime.text = timeFormat.format(Date(visit.visitedAt))
-                item.visitIcon.bindIcon(visit.url, history?.favicons?.get(visit.url))
+                item.visitIcon.bindIcon(visit.url, historyFavicons[visit.url])
                 item.root
             }
             is BrowserLibraryRow.Bookmark -> {
@@ -251,7 +312,7 @@ class BrowserLibraryActivity : AppearanceActivity() {
                 item.bookmarkDetails.setOnClickListener { openPage(bookmark.url) }
                 item.editBookmark.contentDescription = getString(R.string.browser_bookmark_edit_named, bookmark.title)
                 item.editBookmark.setOnClickListener {
-                    showSheet(BookmarkEditorDialog(this@BrowserLibraryActivity, bookmarks, bookmark, ::refreshBookmarks))
+                    bottomSheet.show(BookmarkEditorDialog(this@BrowserLibraryActivity, bookmarks, bookmark, ::refreshBookmarks))
                 }
                 item.root
             }
@@ -262,6 +323,8 @@ class BrowserLibraryActivity : AppearanceActivity() {
         internal const val SELECTED_URL = "selected_library_url"
         internal const val INCOGNITO = "library_incognito"
         private const val BOOKMARKS_SELECTED = "library_bookmarks_selected"
+        private const val HISTORY_PREFETCH_ROWS = 8
+        private const val HISTORY_SEARCH_DELAY_MS = 150L
     }
 }
 
@@ -272,17 +335,11 @@ internal sealed interface BrowserLibraryRow {
 }
 
 internal fun browserHistoryRows(
-    visits: List<BrowserVisit>, query: String, zone: ZoneId = ZoneId.systemDefault()
-): List<BrowserLibraryRow> = buildList {
-    var lastDay: LocalDate? = null
-    for (visit in visits) {
-        if (!matchesPage(visit.title, visit.url, query)) continue
-        val date = browserVisitDate(visit.visitedAt, zone)
-        if (date != lastDay) add(BrowserLibraryRow.Day(date))
-        add(BrowserLibraryRow.Visit(visit))
-        lastDay = date
-    }
-}
-
-private fun matchesPage(title: String, url: String, query: String): Boolean =
-    title.contains(query, ignoreCase = true) || url.contains(query, ignoreCase = true)
+    visits: List<BrowserVisit>, zone: ZoneId, previousDay: LocalDate? = null
+): List<BrowserLibraryRow> = groupRowsByDate(
+    entries = visits,
+    previousDay = previousDay,
+    dateOf = { browserVisitDate(it.visitedAt, zone) },
+    dayRow = { BrowserLibraryRow.Day(it) },
+    entryRow = { BrowserLibraryRow.Visit(it) }
+)

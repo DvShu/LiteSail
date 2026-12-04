@@ -1,12 +1,12 @@
 package com.joel.litesail.ui
 
-import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
 import android.os.Bundle
+import androidx.activity.ComponentActivity
 import com.joel.litesail.R
 
-abstract class AppearanceActivity(private val useAppTheme: Boolean = true) : Activity() {
+abstract class AppearanceActivity(private val useAppTheme: Boolean = true) : ComponentActivity() {
     internal lateinit var appearance: AppearancePreferences
         private set
     protected var isDarkMode = false

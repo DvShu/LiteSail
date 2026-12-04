@@ -4,21 +4,17 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.text.format.Formatter
-import android.view.WindowInsets
 import com.joel.litesail.R
 import com.joel.litesail.databinding.ActivityDownloadTaskDetailsBinding
 import com.joel.litesail.ui.AppearanceActivity
+import com.joel.litesail.ui.applyWindowInsets
 
 internal class DownloadTaskDetailsActivity : AppearanceActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val binding = ActivityDownloadTaskDetailsBinding.inflate(layoutInflater)
         setContentView(binding.root)
-        binding.root.setOnApplyWindowInsetsListener { view, insets ->
-            val padding = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-            view.setPadding(padding.left, padding.top, padding.right, padding.bottom)
-            insets
-        }
+        binding.root.applyWindowInsets()
         binding.downloadTaskBack.setOnClickListener { finish() }
 
         val path = intent.getStringExtra(EXTRA_PATH)

@@ -1,54 +1,56 @@
 package com.joel.litesail.main
 
-import android.annotation.SuppressLint
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
-import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Color
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
-import android.os.Parcel
 import android.os.SystemClock
 import android.text.Selection
-import android.util.Log
-import android.view.ContextThemeWrapper
 import android.view.View
 import android.view.ViewGroup
-import android.view.WindowInsets
 import android.view.WindowManager.LayoutParams.FLAG_SECURE
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
-import android.webkit.WebChromeClient
-import android.webkit.RenderProcessGoneDetail
-import android.webkit.WebResourceError
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
-import android.webkit.WebSettings
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient.CustomViewCallback
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.Button
-import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.viewbinding.ViewBinding
-import androidx.webkit.ScriptHandler
 import com.joel.litesail.R
 import com.joel.litesail.browser.BookmarkEditorDialog
 import com.joel.litesail.browser.BrowserAddress
+import com.joel.litesail.browser.BrowserBlobDownloads
 import com.joel.litesail.browser.BrowserBookmark
 import com.joel.litesail.browser.BrowserBookmarks
 import com.joel.litesail.browser.BrowserData
 import com.joel.litesail.browser.BrowserDownloads
+import com.joel.litesail.browser.BrowserFileChooser
 import com.joel.litesail.browser.BrowserHistory
 import com.joel.litesail.browser.BrowserLibraryActivity
 import com.joel.litesail.browser.BrowserMenuDialog
+import com.joel.litesail.browser.BrowserMenuDialog.Action as BrowserMenuAction
+import com.joel.litesail.browser.BrowserPageState
+import com.joel.litesail.browser.BrowserPageState.VisitChange
+import com.joel.litesail.browser.BrowserPageSecurity
 import com.joel.litesail.browser.BrowserRequestFilter
-import com.joel.litesail.browser.BrowserVisit
+import com.joel.litesail.browser.PageSecurity
+import com.joel.litesail.browser.PageSecurityUpdate
+import com.joel.litesail.browser.BrowserVideoFullscreen
+import com.joel.litesail.browser.BrowserWebViewCallbacks
+import com.joel.litesail.browser.BrowserWebViewSession
 import com.joel.litesail.browser.BrowserWindowManager
 import com.joel.litesail.browser.BrowserWindows
 import com.joel.litesail.browser.DownloadsActivity
@@ -64,14 +66,25 @@ import com.joel.litesail.databinding.ViewQrResultBinding
 import com.joel.litesail.databinding.ViewSearchPageBinding
 import com.joel.litesail.databinding.ViewSettingsBinding
 import com.joel.litesail.databinding.ViewStartPageBinding
+import com.joel.litesail.main.MainNavigation.BackAction
+import com.joel.litesail.main.MainNavigation.Background
+import com.joel.litesail.main.MainNavigation.DownloadAction
+import com.joel.litesail.main.MainNavigation.Page
+import com.joel.litesail.main.MainNavigation.ShellVisibility
+import com.joel.litesail.main.MainNavigation.Title
+import com.joel.litesail.scan.QrScanResolution
 import com.joel.litesail.scan.ui.QrScanActivity
+import com.joel.litesail.search.SearchAddressEditor
 import com.joel.litesail.search.SearchHistory
 import com.joel.litesail.search.SearchHistoryAdapter
 import com.joel.litesail.ui.AppearanceActivity
 import com.joel.litesail.ui.BottomSheetDialog
+import com.joel.litesail.ui.BottomSheetHost
 import com.joel.litesail.ui.FontSettingsActivity
 import com.joel.litesail.ui.SettingsPage
 import com.joel.litesail.ui.ThemeSettingsActivity
+import com.joel.litesail.ui.applyWindowInsets
+import com.joel.litesail.ui.hideKeyboard
 import com.joel.litesail.update.AppUpdates
 import com.joel.litesail.weather.HomeWeather
 import java.text.NumberFormat
@@ -84,23 +97,16 @@ private const val BROWSER_WINDOWS_STATE = "browser_windows"
 private const val WINDOW_MANAGER_VISIBLE = "window_manager_visible"
 private const val SETTINGS_VISIBLE = "settings_visible"
 private const val MAX_WINDOW_PREVIEW_SIDE = 320
-private const val MAX_WINDOW_HISTORY_ENTRIES = 24
-private const val MAX_WINDOW_HISTORY_BYTES = 24 * 1024
 private const val QR_CONTENT = "qr_content"
-private const val QR_REQUEST = 101
-private const val LIBRARY_REQUEST = 105
-private const val INCOGNITO_QR_REQUEST = 106
-private const val INCOGNITO_LIBRARY_REQUEST = 107
 private const val WEB_DEBUG_ENABLED = "web_debug_enabled"
 private const val AD_BLOCK_ENABLED = "ad_block_enabled"
-private const val EXIT_CONFIRMATION_MS = 2_000L
+private const val VIDEO_LANDSCAPE_ENABLED = "video_landscape_enabled"
 private const val EXIT_HINT_FADE_MS = 150L
-private val HTTP_PREFIX = Regex("^\\s*https?://", RegexOption.IGNORE_CASE)
 
 class MainActivity : AppearanceActivity() {
-    private enum class Page { START, SEARCH, BROWSER, QR_RESULT }
     private class IncognitoSession {
         val windows = BrowserWindows()
+        var retainedUi: MainNavigation.IncognitoUiState? = null
         private val profiles = mutableMapOf<BrowserWindows.Window, IncognitoProfile>()
 
         fun attach(view: WebView): Boolean {
@@ -114,18 +120,30 @@ class MainActivity : AppearanceActivity() {
             profiles.remove(window)?.clear()
         }
 
+        fun downloadCookies(): CookieManager? = profiles[windows.selected]?.downloadCookies()
+
         fun clearProfiles() {
             profiles.values.forEach(IncognitoProfile::clear)
             profiles.clear()
         }
     }
+
+    private class RetainedIncognitoSession : ViewModel() {
+        var session: IncognitoSession? = null
+
+        override fun onCleared() {
+            session?.clearProfiles()
+            session = null
+        }
+    }
+
     private enum class ConnectionStatus(val icon: Int, val description: Int) {
         ENCRYPTED(R.drawable.ic_connection_encrypted, R.string.browser_connection_encrypted),
         UNENCRYPTED(R.drawable.ic_connection_unencrypted, R.string.browser_connection_unencrypted)
     }
 
     private lateinit var layout: ActivityMainBinding
-    private val browserView = lazy(LazyThreadSafetyMode.NONE) {
+    private val browserView: Lazy<ViewBrowserBinding> = lazy(LazyThreadSafetyMode.NONE) {
         ViewBrowserBinding.bind(layout.browserStub.inflate()).also(::bindBrowserControls)
     }
     private val binding by browserView
@@ -170,7 +188,8 @@ class MainActivity : AppearanceActivity() {
             }
         )
     }
-    private var settingsOpen = false
+    private val navigation = MainNavigation()
+    private val settingsOpen get() = navigation.settingsOpen
     private val toolbarView = lazy(LazyThreadSafetyMode.NONE) {
         ViewBrowserToolbarBinding.bind(layout.browserToolbarStub.inflate()).also(::bindToolbarControls)
     }
@@ -198,48 +217,89 @@ class MainActivity : AppearanceActivity() {
     private val isWindowManagerShowing get() = windowsView.ifInitialized()?.isShowing == true
     private val exitHint by lazy(LazyThreadSafetyMode.NONE) { layout.exitHintStub.inflate() }
     private val searchHistory by lazy(LazyThreadSafetyMode.NONE) { SearchHistory(this) }
-    private lateinit var historyAdapter: SearchHistoryAdapter
-    private var activePage = Page.START
+    private val historyAdapter by lazy(LazyThreadSafetyMode.NONE) {
+        SearchHistoryAdapter(
+            this,
+            onOpen = ::submitQuery,
+            onDelete = { entry ->
+                searchHistory.remove(entry)
+                refreshSearchHistory()
+            }
+        )
+    }
+    private val activePage get() = navigation.page
     private var weather: HomeWeather? = null
     private var resumed = false
     private val regularWindows = BrowserWindows()
     private var incognitoSession: IncognitoSession? = null
-    private var retainIncognitoOnRecreate = false
+    private val retainedIncognito by lazy(LazyThreadSafetyMode.NONE) {
+        ViewModelProvider(this, viewModelFactory { initializer { RetainedIncognitoSession() } })
+            .get(RetainedIncognitoSession::class.java)
+    }
     private val isIncognito get() = incognitoSession != null
     private val windows get() = incognitoSession?.windows ?: regularWindows
-    private val downloads: BrowserDownloads = BrowserDownloads(this) { id -> updates.onDownloadQueued(id) }
+    private val downloads = BrowserDownloads(this)
     private val updates = AppUpdates(this, downloads)
     private val pageQrShare = WebPageQrCodeShare(this)
+    private val blobDownloads by lazy { BrowserBlobDownloads(this) }
+    private val fileChooser = BrowserFileChooser(this)
+    private val qrScanner = registerPageResult(QrScanActivity.RESULT_CONTENT, onResult = ::handleScanResult)
+    private val incognitoQrScanner = registerPageResult(
+        QrScanActivity.RESULT_CONTENT,
+        fromIncognito = true,
+        onResult = ::handleScanResult
+    )
+    private val library = registerPageResult(BrowserLibraryActivity.SELECTED_URL, onResult = ::handleLibraryResult)
+    private val incognitoLibrary = registerPageResult(
+        BrowserLibraryActivity.SELECTED_URL,
+        fromIncognito = true,
+        onResult = ::handleLibraryResult
+    )
+    private val locationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        updateHomeWeather()
+    }
+    private val videoFullscreen = BrowserVideoFullscreen(this) { layout.root }
     private val bookmarks by lazy { BrowserBookmarks(this) }
-    private var closeWindowsDialog: BottomSheetDialog? = null
-    private var bookmarkEditor: BookmarkEditorDialog? = null
-    private var webView: WebView? = null
-    private var webDebugScript: ScriptHandler? = null
-    private var recordedVisit: BrowserVisit? = null
-    private var browserUrl: String? = null
+    private val closeWindowsSheet = BottomSheetHost()
+    private val bookmarkEditorSheet = BottomSheetHost()
+    private val pageState = BrowserPageState()
+    private val webSession = BrowserWebViewSession(
+        activity = this,
+        container = { binding.webContent },
+        configureCallbacks = ::configureWebViewCallbacks,
+        onRelease = {
+            videoFullscreen.exit()
+            fileChooser.cancel()
+            blobDownloads.cancel()
+            pageState.clearRecordedVisit()
+        }
+    )
+    private val webView: WebView? get() = webSession.current
     private var siteIcon: Bitmap? = null
     private var connectionStatus: ConnectionStatus? = null
-    private var searchFromBrowser = false
-    private var failedUrl: String? = null
+    private val searchFromBrowser get() = navigation.searchFromBrowser
     private var scannedContent: String? = null
     private var menuDialog: BrowserMenuDialog? = null
-    private var clearHistoryDialog: BottomSheetDialog? = null
-    private var incognitoDownloadDialog: BottomSheetDialog? = null
-    private var exitConfirmationDeadline = 0L
+    private val clearSearchHistorySheet = BottomSheetHost()
+    private val incognitoDownloadSheet = BottomSheetHost()
     private val hideExitHint = Runnable { clearExitConfirmation() }
     private val browserPreferences by lazy { getSharedPreferences("browser_settings", MODE_PRIVATE) }
     private val requestFilter by lazy {
         BrowserRequestFilter(browserPreferences.getBoolean(AD_BLOCK_ENABLED, true))
     }
     private val webDebugEnabled get() = browserPreferences.getBoolean(WEB_DEBUG_ENABLED, false)
+    private val videoLandscapeEnabled get() = browserPreferences.getBoolean(VIDEO_LANDSCAPE_ENABLED, true)
 
-    @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        incognitoSession = lastNonConfigurationInstance as? IncognitoSession
-        downloads.restore(savedInstanceState)
-        pageQrShare.restore(savedInstanceState)
-        settingsOpen = savedInstanceState?.getBoolean(SETTINGS_VISIBLE) == true
+        incognitoSession = retainedIncognito.session
+        retainedIncognito.session = null
+        val retainedUi = incognitoSession?.retainedUi
+        incognitoSession?.retainedUi = null
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() = handleSystemBack()
+        })
+        navigation.settingsOpen = savedInstanceState?.getBoolean(SETTINGS_VISIBLE) == true
         layout = ActivityMainBinding.inflate(layoutInflater)
         updateIncognitoAppearance()
         layout.browserShell.applyWindowInsets(includeIme = true)
@@ -252,37 +312,37 @@ class MainActivity : AppearanceActivity() {
             regularWindows.selected.rememberAddress(savedBrowserUrl, null)
         }
         val legacyBrowserVisible = savedInstanceState?.getBoolean(START_PAGE_VISIBLE, savedBrowserUrl == null) == false
-        val pageName = savedInstanceState?.getString(ACTIVE_PAGE)
-        val page = if (isIncognito) {
-            if (windows.selected.home) Page.START else Page.BROWSER
-        } else {
-            Page.entries.firstOrNull { it.name == pageName }
-                ?: if (legacyBrowserVisible) Page.BROWSER else Page.START
-        }
-        val restoreBrowserSearch = page == Page.SEARCH && savedInstanceState?.getBoolean(SEARCH_FROM_BROWSER) == true
-        val needsWebView = page == Page.BROWSER || restoreBrowserSearch
+        val savedPage = MainNavigation.restorePage(
+            savedName = savedInstanceState?.getString(ACTIVE_PAGE),
+            legacyBrowserVisible = legacyBrowserVisible,
+            retainedPage = retainedUi?.page,
+            searchFromBrowser = savedInstanceState?.getBoolean(SEARCH_FROM_BROWSER) == true
+        )
         val legacyState = savedInstanceState.takeIf { windowState == null }
-        val restored = needsWebView && restoreWindowContent(legacyState)
-        when (page) {
-            Page.BROWSER -> showPage(if (restored) Page.BROWSER else Page.START)
-            Page.SEARCH -> showSearchPage(fromBrowser = restoreBrowserSearch && restored)
-            Page.QR_RESULT -> savedInstanceState?.getString(QR_CONTENT)?.let(::showQrResult) ?: showStartPage()
-            else -> showPage(page)
+        val restored = savedPage.needsWebView && restoreWindowContent(legacyState)
+        val initialPage = savedPage.afterWebViewRestore(restored)
+        when (initialPage.page) {
+            Page.SEARCH -> {
+                showSearchPage(fromBrowser = initialPage.searchFromBrowser)
+                retainedUi?.draft?.let { draft ->
+                    val query = searchPage.query
+                    query.setText(draft.text)
+                    if (draft.selectionStart >= 0 && draft.selectionEnd >= 0) {
+                        query.setSelection(
+                            draft.selectionStart.coerceAtMost(query.length()),
+                            draft.selectionEnd.coerceAtMost(query.length())
+                        )
+                    }
+                }
+            }
+            Page.QR_RESULT -> {
+                val content = if (retainedUi != null) retainedUi.qrContent else savedInstanceState?.getString(QR_CONTENT)
+                content?.let(::showQrResult) ?: showStartPage()
+            }
+            else -> showPage(initialPage.page)
         }
-        if (savedInstanceState?.getBoolean(WINDOW_MANAGER_VISIBLE) == true) showWindows()
+        if (retainedUi?.windowsShowing ?: (savedInstanceState?.getBoolean(WINDOW_MANAGER_VISIBLE) == true)) showWindows()
         updates.checkAfterFirstFrame(layout.root, automatic = !settingsOpen)
-    }
-
-    private fun View.applyWindowInsets(includeIme: Boolean = false) {
-        val systemTypes = WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
-        val types = if (includeIme) systemTypes or WindowInsets.Type.ime() else systemTypes
-        setOnApplyWindowInsetsListener { view, insets ->
-            val padding = insets.getInsets(types)
-            view.setPadding(padding.left, padding.top, padding.right, padding.bottom)
-            insets
-        }
-        rootWindowInsets?.let(::dispatchApplyWindowInsets)
-        requestApplyInsets()
     }
 
     private fun <T> Lazy<T>.ifInitialized(): T? = if (isInitialized()) value else null
@@ -291,188 +351,174 @@ class MainActivity : AppearanceActivity() {
         if (visible) value.root.visibility = View.VISIBLE else ifInitialized()?.root?.visibility = View.GONE
     }
 
-    private fun obtainWebView(): WebView? {
-        webView?.let { return it }
-        if (!isIncognito && BrowserData.isClearing) return null
-        IncognitoProfile.clearPreviousSessionsIfNeeded(this)
-        val webTheme = if (isDarkMode) R.style.ThemeOverlay_LiteSail_WebView_Dark
-            else R.style.ThemeOverlay_LiteSail_WebView_Light
-        val webContext = ContextThemeWrapper(this, webTheme).apply {
-            // Keep the system font scale for web content, independent of the app interface size.
-            applyOverrideConfiguration(Configuration().apply {
-                fontScale = application.resources.configuration.fontScale
-            })
+    private fun obtainWebView(): WebView? = webSession.obtain(
+        darkMode = isDarkMode,
+        attachIncognitoProfile = incognitoSession?.let { it::attach },
+        debugEnabled = webDebugEnabled
+    )
+
+    private fun configureWebViewCallbacks(view: WebView) {
+        BrowserWebViewCallbacks(
+            filter = requestFilter,
+            isCurrent = { it === webView },
+            isIncognito = { isIncognito },
+            events = webViewEvents
+        ).attach(view, blobDownloads, fileChooser)
+    }
+
+    private val webViewEvents = object : BrowserWebViewCallbacks.Events {
+        override fun onDownload(
+            view: WebView, url: String?, userAgent: String?, disposition: String?, mimeType: String?
+        ) = startWebDownload(view, url, userAgent, disposition, mimeType)
+
+        override fun onPageStarted(url: String) {
+            fileChooser.cancel()
+            blobDownloads.cancel()
+            pageState.pageStarted()
+            setSiteIcon(null)
+            setConnectionStatus(null)
+            binding.pageError.visibility = View.GONE
+            binding.progress.progress = 0
+            setLoading(true)
+            updateAddress(url)
+            updateNavigationButtons()
         }
-        return WebView(webContext).also { view ->
-            val session = incognitoSession
-            if (session != null) {
-                if (!session.attach(view)) {
-                    view.destroy()
-                    Toast.makeText(this, R.string.browser_incognito_open_failed, Toast.LENGTH_LONG).show()
-                    return null
-                }
-                view.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+
+        override fun onHistoryUpdated(view: WebView, url: String, isReload: Boolean) {
+            updateAddress(url)
+            // Same-document navigation can change the URL without starting a new page load.
+            if (pageState.shouldRecordSameDocumentVisit(isReload)) recordBrowserVisit(view, url)
+            restoreSiteIcon(view)
+            updateNavigationButtons()
+        }
+
+        override fun onPageFinished(view: WebView, url: String) {
+            updateAddress(pageState.finishedAddress(view.url, url))
+            recordBrowserVisit(view, url)
+            restoreSiteIcon(view)
+            updateNavigationButtons()
+            enableWebDebugIfReady(view, url)
+        }
+
+        override fun onPageCommitted(view: WebView, url: String) {
+            recordBrowserVisit(view, url)
+            if (navigation.hasBrowserPage && pageState.matchesCurrentAddress(url)) {
+                checkpointWindowHistory(windows.selected, url)
             }
-            webView = view
-            configureWebView(view)
-            if (!isIncognito && webDebugEnabled) webDebugScript = Eruda.registerAtDocumentStart(view)
-            binding.webContent.addView(
-                view, 0, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            )
+            updateCommittedConnection(view, url)
+            updateBookmarkButton()
+            updateNavigationButtons()
+            // Restored history pages can skip onPageFinished.
+            enableWebDebugIfReady(view, url)
+        }
+
+        override fun onPageError(url: String) = showPageLoadError(url)
+
+        override fun onRendererGone() {
+            videoFullscreen.exit(notifyPage = false)
+            webSession.release(stopLoading = false)
+            val url = pageState.url
+            if (url == null) showStartPage() else showPageLoadError(url)
+        }
+
+        override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+            if (activePage != Page.BROWSER || settingsOpen || isWindowManagerShowing) {
+                callback.onCustomViewHidden()
+                return
+            }
+            videoFullscreen.show(view, callback, landscape = videoLandscapeEnabled)
+        }
+
+        override fun onHideCustomView() {
+            videoFullscreen.exit(notifyPage = false)
+        }
+
+        override fun onProgressChanged(progress: Int) {
+            binding.progress.progress = progress
+            if (progress == 100) setLoading(false)
+        }
+
+        override fun onTitleReceived(view: WebView, title: String?) {
+            val pageTitle = title?.takeIf(String::isNotBlank)
+            val url = view.url
+            if (url != null && pageState.matchesCurrentAddress(url)) {
+                updateAddressLabel(pageTitle)
+                updateBrowserVisitTitle(url, pageTitle)
+            }
+            if (!isIncognito && activePage == Page.BROWSER && !isWindowManagerShowing && !settingsOpen) {
+                this@MainActivity.title = pageTitle ?: getString(R.string.app_name)
+            }
+            refreshCurrentPageCard()
+            refreshManagedWindow()
+        }
+
+        override fun onIconReceived(url: String, icon: Bitmap) {
+            if (pageState.matchesCurrentAddress(url)) showPageFavicon(url, icon)
         }
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
-    private fun configureWebView(view: WebView) = with(view) {
-        // Website styles control page colors. The WebView theme supplies prefers-color-scheme.
-        if (Build.VERSION.SDK_INT >= 29) isForceDarkAllowed = false
-        setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
-        setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
-            if (view !== webView) return@setDownloadListener
-            val session = incognitoSession
-            if (session == null) {
-                downloads.start(url, userAgent, contentDisposition, mimeType)
+    private fun startWebDownload(
+        view: WebView,
+        url: String?,
+        userAgent: String?,
+        disposition: String?,
+        mimeType: String?
+    ) {
+        val session = incognitoSession
+        val window = windows.selected
+        val pageUrl = view.copyBackForwardList().currentItem?.url ?: view.url
+        val isBlob = url?.startsWith("blob:", ignoreCase = true) == true
+        val cookies = when {
+            isBlob -> null
+            session != null -> session.downloadCookies()
+            else -> CookieManager.getInstance()
+        }
+        val start = {
+            if (isBlob) {
+                if (view === webView) blobDownloads.start(view, pageUrl, url, disposition, mimeType)
             } else {
-                confirmIncognitoDownload {
-                    if (incognitoSession === session) downloads.start(url, userAgent, contentDisposition, mimeType)
-                }
-            }
-            finishDownloadNavigation(view, url)
-        }
-        settings.apply {
-            javaScriptEnabled = true
-            domStorageEnabled = true
-            allowFileAccess = false
-            allowContentAccess = false
-            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            loadWithOverviewMode = true
-            useWideViewPort = true
-            builtInZoomControls = true
-            displayZoomControls = false
-        }
-        val filter = requestFilter
-        webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                val scheme = request.url.scheme
-                if (!filter.blocksNavigation(scheme)) return false
-                if (request.isForMainFrame && view === webView && !isIncognito) {
-                    val sourceHost = view.url?.let { Uri.parse(it).host } ?: "-"
-                    Log.i("LiteSail", "Blocked navigation scheme=${scheme ?: "-"} sourceHost=$sourceHost")
-                }
-                return true
-            }
-
-            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-                filter.intercept(request)
-
-            override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-                if (view !== webView) return
-                failedUrl = null
-                recordedVisit = null
-                setSiteIcon(null)
-                setConnectionStatus(null)
-                binding.pageError.visibility = View.GONE
-                binding.progress.progress = 0
-                setLoading(true)
-                updateAddress(url)
-                updateNavigationButtons()
-            }
-
-            override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
-                if (view !== webView) return
-                updateAddress(url)
-                // Same-document navigation can change the URL without starting a new page load.
-                if (!isReload && recordedVisit != null) recordBrowserVisit(view, url)
-                restoreSiteIcon(view)
-                updateNavigationButtons()
-            }
-
-            override fun onPageFinished(view: WebView, url: String) {
-                if (view !== webView) return
-                updateAddress(failedUrl ?: view.url ?: url)
-                recordBrowserVisit(view, url)
-                restoreSiteIcon(view)
-                updateNavigationButtons()
-                enableWebDebugIfReady(view, url)
-            }
-
-            override fun onPageCommitVisible(view: WebView, url: String) {
-                if (view !== webView) return
-                recordBrowserVisit(view, url)
-                updateCommittedConnection(view, url)
-                updateBookmarkButton()
-                updateNavigationButtons()
-                // Restored history pages can skip onPageFinished.
-                enableWebDebugIfReady(view, url)
-            }
-
-            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (view !== webView || !request.isForMainFrame || !BrowserAddress.isWebScheme(request.url.scheme)) return
-                showPageLoadError(request.url.toString())
-            }
-
-            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-                if (view !== webView) return true
-                releaseWebView(stopLoading = false)
-                val url = browserUrl
-                if (url == null) showStartPage() else showPageLoadError(url)
-                return true
+                downloads.start(url, userAgent, disposition, mimeType, pageUrl, cookies, incognito = session != null)
             }
         }
-        webChromeClient = object : WebChromeClient() {
-            override fun onProgressChanged(view: WebView, newProgress: Int) {
-                if (view !== webView) return
-                binding.progress.progress = newProgress
-                if (newProgress == 100) setLoading(false)
-            }
-
-            override fun onReceivedTitle(view: WebView, title: String?) {
-                if (view !== webView) return
-                val pageTitle = title?.takeIf(String::isNotBlank)
-                val url = view.url
-                if (url != null && url == browserUrl && failedUrl == null) {
-                    updateAddressLabel(pageTitle)
-                    updateBrowserVisitTitle(url, pageTitle)
-                }
-                if (!isIncognito && activePage == Page.BROWSER && !isWindowManagerShowing && !settingsOpen) {
-                    this@MainActivity.title = pageTitle ?: getString(R.string.app_name)
-                }
-                refreshCurrentPageCard()
-                refreshManagedWindow()
-            }
-
-            override fun onReceivedIcon(view: WebView, icon: Bitmap) {
-                if (view !== webView) return
-                val url = view.url ?: return
-                if (failedUrl == null && url == browserUrl) showPageFavicon(url, icon)
+        if (session == null) {
+            start()
+        } else {
+            confirmIncognitoDownload {
+                if (incognitoSession === session && windows.selected === window) start()
             }
         }
+        if (!isBlob) finishDownloadNavigation(view, url)
     }
 
     private fun finishDownloadNavigation(view: WebView, url: String?) {
-        if (url == null || url != browserUrl || failedUrl != null) return
+        val action = navigation.afterDownload(pageState.matchesCurrentAddress(url)) {
+            view.copyBackForwardList().currentItem?.url
+        } ?: return
         setLoading(false)
-        val pageUrl = view.copyBackForwardList().currentItem?.url
-        if (pageUrl != null) {
-            updateAddress(pageUrl)
-            restoreSiteIcon(view)
-            updateCommittedConnection(view, pageUrl)
-        } else {
-            // An entered file URL has no committed page to restore on window switches.
-            releaseWebView()
-            browserUrl = null
-            windows.selected.rememberAddress(null, null)
-            updateAddressLabel()
-            searchFromBrowser = false
-            refreshCurrentPageCard()
-            if (activePage == Page.BROWSER) showStartPage()
+        when (action) {
+            is DownloadAction.RestorePage -> {
+                updateAddress(action.url)
+                restoreSiteIcon(view)
+                updateCommittedConnection(view, action.url)
+            }
+            is DownloadAction.DiscardPage -> {
+                // An entered file URL has no committed page to restore on window switches.
+                webSession.release()
+                pageState.updateAddress(null)
+                windows.selected.rememberAddress(null, null)
+                updateAddressLabel()
+                navigation.clearSearchOrigin()
+                refreshCurrentPageCard()
+                if (action.showHome) showStartPage()
+            }
         }
         updateNavigationButtons()
     }
 
-    @Suppress("DEPRECATION")
     private fun bindStartControls(page: ViewStartPageBinding) = with(page) {
-        weather = HomeWeather(this@MainActivity, startWeather) {
+        weather = HomeWeather(this@MainActivity, startWeather, requestLocationPermission = {
+            locationPermission.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+        }) {
             open(BrowserAddress.bingSearchUrl(getString(R.string.home_weather_search)))
         }
         startSearchBox.clipToOutline = true
@@ -482,8 +528,8 @@ class MainActivity : AppearanceActivity() {
         startSettings.setOnClickListener { openSettings() }
         startBing.setOnClickListener { open(BrowserAddress.HOME) }
         scanQr.setOnClickListener {
-            val request = if (isIncognito) INCOGNITO_QR_REQUEST else QR_REQUEST
-            startActivityForResult(Intent(this@MainActivity, QrScanActivity::class.java), request)
+            val launcher = if (isIncognito) incognitoQrScanner else qrScanner
+            launcher.launch(Intent(this@MainActivity, QrScanActivity::class.java))
         }
     }
 
@@ -496,8 +542,8 @@ class MainActivity : AppearanceActivity() {
         bookmark.setOnClickListener {
             currentWebPageUrl()?.takeIf(BrowserAddress::isWebUrl)?.let(::bookmarkPage)
         }
-        retry.setOnClickListener { failedUrl?.let(::open) }
-        reload.setOnClickListener { failedUrl?.let(::open) ?: webView?.reload() }
+        retry.setOnClickListener { pageState.failedUrl?.let(::open) }
+        reload.setOnClickListener { pageState.failedUrl?.let(::open) ?: webView?.reload() }
     }
 
     private fun bindToolbarControls(controls: ViewBrowserToolbarBinding) = with(controls) {
@@ -514,28 +560,8 @@ class MainActivity : AppearanceActivity() {
             clearExitConfirmation()
             val dialog = menuDialog ?: BrowserMenuDialog(
                 this@MainActivity,
-                isDarkMode = isDarkMode,
-                onSwitchDisplayMode = {
-                    appearance.darkMode = !isDarkMode
-                    recreateForAppearance()
-                },
-                isWebDebugEnabled = { webDebugEnabled },
-                onWebDebugChanged = ::setWebDebugEnabled,
-                isAdBlockingEnabled = { requestFilter.adBlockingEnabled },
-                onAdBlockingChanged = { enabled ->
-                    requestFilter.adBlockingEnabled = enabled
-                    browserPreferences.edit().putBoolean(AD_BLOCK_ENABLED, enabled).apply()
-                },
-                currentPageUrl = ::currentWebPageUrl,
-                onPageQrCode = pageQrShare::show,
-                onSharePage = ::shareWebPage,
-                onLibrary = ::openLibrary,
-                onDownloads = ::openDownloads,
-                onSettings = ::openSettings,
-                onWindows = ::showWindows,
-                isIncognito = { isIncognito },
-                onToggleIncognito = ::toggleIncognito,
-                onExit = ::exitBrowser
+                readState = ::readBrowserMenuState,
+                onAction = ::handleBrowserMenuAction
             ).also { created ->
                 created.setOnDismissListener { openMenu.isActivated = created.isShowing }
                 menuDialog = created
@@ -545,12 +571,45 @@ class MainActivity : AppearanceActivity() {
         }
     }
 
-    @Suppress("DEPRECATION")
+    private fun readBrowserMenuState() = BrowserMenuDialog.State(
+        isDarkMode = isDarkMode,
+        isWebDebugEnabled = webDebugEnabled,
+        isAdBlockingEnabled = requestFilter.adBlockingEnabled,
+        isVideoLandscapeEnabled = videoLandscapeEnabled,
+        isIncognito = isIncognito,
+        currentPageUrl = currentWebPageUrl()
+    )
+
+    private fun handleBrowserMenuAction(action: BrowserMenuAction) {
+        when (action) {
+            BrowserMenuAction.ToggleDisplayMode -> {
+                appearance.darkMode = !isDarkMode
+                recreateForAppearance()
+            }
+            is BrowserMenuAction.SetWebDebug -> setWebDebugEnabled(action.enabled)
+            is BrowserMenuAction.SetAdBlocking -> {
+                requestFilter.adBlockingEnabled = action.enabled
+                browserPreferences.edit().putBoolean(AD_BLOCK_ENABLED, action.enabled).apply()
+            }
+            is BrowserMenuAction.SetVideoLandscape -> {
+                browserPreferences.edit().putBoolean(VIDEO_LANDSCAPE_ENABLED, action.enabled).apply()
+            }
+            is BrowserMenuAction.ShowPageQrCode -> pageQrShare.show(action.url)
+            is BrowserMenuAction.SharePage -> shareWebPage(action.url)
+            BrowserMenuAction.OpenLibrary -> openLibrary()
+            BrowserMenuAction.OpenDownloads -> openDownloads()
+            BrowserMenuAction.OpenSettings -> openSettings()
+            BrowserMenuAction.OpenWindows -> showWindows()
+            BrowserMenuAction.ToggleIncognito -> toggleIncognito()
+            BrowserMenuAction.Exit -> exitBrowser()
+        }
+    }
+
     private fun openLibrary() {
-        val request = if (isIncognito) INCOGNITO_LIBRARY_REQUEST else LIBRARY_REQUEST
+        val launcher = if (isIncognito) incognitoLibrary else library
         val intent = Intent(this, BrowserLibraryActivity::class.java)
             .putExtra(BrowserLibraryActivity.INCOGNITO, isIncognito)
-        startActivityForResult(intent, request)
+        launcher.launch(intent)
     }
 
     private fun openDownloads() {
@@ -558,7 +617,7 @@ class MainActivity : AppearanceActivity() {
     }
 
     private fun openSettings() {
-        settingsOpen = true
+        navigation.settingsOpen = true
         showPage(activePage)
     }
 
@@ -567,12 +626,11 @@ class MainActivity : AppearanceActivity() {
             Toast.makeText(this, R.string.settings_clearing_data, Toast.LENGTH_SHORT).show()
             return
         }
-        settingsOpen = false
+        navigation.settingsOpen = false
         showPage(activePage)
     }
 
     private fun recreateForAppearance() {
-        retainIncognitoOnRecreate = isIncognito
         recreate()
     }
 
@@ -588,7 +646,11 @@ class MainActivity : AppearanceActivity() {
     private fun restoreDefaults() {
         appearance.reset()
         if (webDebugEnabled) setWebDebugEnabled(false)
-        browserPreferences.edit().remove(WEB_DEBUG_ENABLED).remove(AD_BLOCK_ENABLED).apply()
+        browserPreferences.edit()
+            .remove(WEB_DEBUG_ENABLED)
+            .remove(AD_BLOCK_ENABLED)
+            .remove(VIDEO_LANDSCAPE_ENABLED)
+            .apply()
         requestFilter.adBlockingEnabled = true
         Toast.makeText(this, R.string.settings_defaults_restored, Toast.LENGTH_SHORT).show()
         if (appearanceChanged) {
@@ -599,9 +661,9 @@ class MainActivity : AppearanceActivity() {
     }
 
     private fun currentWebPageUrl(): String? {
-        if (activePage != Page.BROWSER || failedUrl != null) return null
+        if (activePage != Page.BROWSER) return null
         return webView?.url?.takeIf {
-            it == browserUrl && BrowserAddress.isWebScheme(Uri.parse(it).scheme)
+            pageState.matchesCurrentAddress(it) && BrowserAddress.isWebScheme(Uri.parse(it).scheme)
         }
     }
 
@@ -615,44 +677,44 @@ class MainActivity : AppearanceActivity() {
     }
 
     private fun recordBrowserVisit(view: WebView, url: String) {
-        if (isIncognito || activePage != Page.BROWSER || failedUrl != null || view.url != url || !BrowserAddress.isWebUrl(url)) return
-        if (recordedVisit?.url == url) {
-            updateBrowserVisitTitle(url, view.title)
-            return
+        val change = pageState.recordVisit(
+            address = url,
+            loadedUrl = view.url,
+            title = view.title,
+            visitedAt = System.currentTimeMillis(),
+            recordingAllowed = !isIncognito && activePage == Page.BROWSER
+        )
+        when (change) {
+            is VisitChange.Recorded -> {
+                BrowserHistory.record(this, change.visit)
+                if (url == pageState.url) siteIcon?.let { BrowserHistory.updateFavicon(this, change.visit, it) }
+            }
+            is VisitChange.TitleChanged -> BrowserHistory.updateTitle(this, change.visit)
+            null -> Unit
         }
-        val visit = BrowserVisit(url, historyTitle(view.title) ?: url, System.currentTimeMillis())
-        recordedVisit = visit
-        BrowserHistory.record(this, visit)
-        if (url == browserUrl) siteIcon?.let { BrowserHistory.updateFavicon(this, visit, it) }
     }
 
     private fun updateBrowserVisitTitle(url: String, title: String?) {
-        val visit = recordedVisit?.takeIf { it.url == url } ?: return
-        val name = historyTitle(title)?.takeUnless { it == visit.title } ?: return
-        val updated = visit.copy(title = name)
-        recordedVisit = updated
-        BrowserHistory.updateTitle(this, updated)
+        pageState.updateVisitTitle(url, title)?.let { BrowserHistory.updateTitle(this, it) }
     }
 
-    private fun historyTitle(title: String?): String? =
-        title?.filterNot(Char::isISOControl)?.trim()?.takeIf(String::isNotEmpty)
-
     private fun bookmarkPage(url: String) {
+        if (isIncognito) {
+            Toast.makeText(this, R.string.browser_incognito_bookmark_unavailable, Toast.LENGTH_SHORT).show()
+            return
+        }
+
         val saved = bookmarks[url]
         if (saved != null) {
             editBookmark(saved)
-        } else if (bookmarks.add(url, currentWebTitle(), siteIcon.takeUnless { isIncognito })) {
+        } else if (bookmarks.add(url, currentWebTitle(), siteIcon)) {
             updateBookmarkButton()
             Toast.makeText(this, R.string.browser_bookmark_saved, Toast.LENGTH_SHORT).show()
         }
     }
 
     private fun editBookmark(bookmark: BrowserBookmark) {
-        bookmarkEditor?.dismiss()
-        val dialog = BookmarkEditorDialog(this, bookmarks, bookmark, ::updateBookmarkButton)
-        bookmarkEditor = dialog
-        dialog.setOnDismissListener { if (bookmarkEditor === dialog) bookmarkEditor = null }
-        dialog.show()
+        bookmarkEditorSheet.show(BookmarkEditorDialog(this, bookmarks, bookmark, ::updateBookmarkButton))
     }
 
     private fun updateBookmarkButton() {
@@ -661,7 +723,11 @@ class MainActivity : AppearanceActivity() {
         button.isEnabled = url != null
         button.isSelected = url?.let(bookmarks::contains) == true
         val label = getString(
-            if (button.isSelected) R.string.browser_bookmark_edit else R.string.browser_menu_bookmark
+            when {
+                isIncognito -> R.string.browser_incognito_bookmark_unavailable
+                button.isSelected -> R.string.browser_bookmark_edit
+                else -> R.string.browser_menu_bookmark
+            }
         )
         button.contentDescription = label
         button.tooltipText = label
@@ -678,7 +744,7 @@ class MainActivity : AppearanceActivity() {
         }
         dismissKeyboard()
         rememberActiveWindow(saveHistory = true, capturePreview = !isWindowManagerShowing)
-        releaseWebView()
+        webSession.release()
         incognitoSession = IncognitoSession()
         updateIncognitoAppearance()
         switchToSelectedWindow()
@@ -687,8 +753,8 @@ class MainActivity : AppearanceActivity() {
     private fun exitIncognito() {
         val session = incognitoSession ?: return
         dismissKeyboard()
-        incognitoDownloadDialog?.dismiss()
-        releaseWebView()
+        incognitoDownloadSheet.dismiss()
+        webSession.release()
         incognitoSession = null
         session.clearProfiles()
         switchToSelectedWindow()
@@ -711,13 +777,10 @@ class MainActivity : AppearanceActivity() {
     }
 
     private fun confirmIncognitoDownload(onConfirm: () -> Unit) {
-        incognitoDownloadDialog?.dismiss()
         val dialog = BottomSheetDialog(this, R.string.browser_incognito_download)
         dialog.addAction(R.string.cancel)
         dialog.addAction(R.string.download_history_start, onClick = onConfirm)
-        incognitoDownloadDialog = dialog
-        dialog.setOnDismissListener { if (incognitoDownloadDialog === dialog) incognitoDownloadDialog = null }
-        dialog.show()
+        incognitoDownloadSheet.show(dialog)
     }
 
     private fun showWindows() {
@@ -730,7 +793,7 @@ class MainActivity : AppearanceActivity() {
     }
 
     private fun hideWindows() {
-        closeWindowsDialog?.dismiss()
+        closeWindowsSheet.dismiss()
         windowsView.ifInitialized()?.hide()
         showPage(activePage)
         restoreSelectedWindowIfNeeded()
@@ -769,7 +832,6 @@ class MainActivity : AppearanceActivity() {
     }
 
     private fun confirmCloseAllWindows() {
-        closeWindowsDialog?.dismiss()
         val dialog = BottomSheetDialog(this, R.string.browser_window_confirm_close_all)
         dialog.addAction(R.string.cancel)
         dialog.addAction(R.string.browser_window_close_all) {
@@ -780,9 +842,7 @@ class MainActivity : AppearanceActivity() {
                 switchToSelectedWindow()
             }
         }
-        closeWindowsDialog = dialog
-        dialog.setOnDismissListener { if (closeWindowsDialog === dialog) closeWindowsDialog = null }
-        dialog.show()
+        closeWindowsSheet.show(dialog)
     }
 
     private fun renderWindows() {
@@ -798,10 +858,9 @@ class MainActivity : AppearanceActivity() {
     }
 
     private fun switchToSelectedWindow() {
-        releaseWebView()
+        webSession.release()
         clearSearchInput()
-        failedUrl = null
-        browserUrl = null
+        pageState.reset()
         updateAddressLabel()
         browserView.ifInitialized()?.pageError?.visibility = View.GONE
         setLoading(false)
@@ -821,7 +880,7 @@ class MainActivity : AppearanceActivity() {
     }
 
     private fun restoreSelectedWindowIfNeeded() {
-        if (activePage != Page.BROWSER || webView != null || failedUrl != null) return
+        if (activePage != Page.BROWSER || webView != null || pageState.failedUrl != null) return
         if (!restoreWindowContent()) showPage(Page.START)
         updateNavigationButtons()
     }
@@ -836,21 +895,29 @@ class MainActivity : AppearanceActivity() {
     private fun rememberActiveWindow(saveHistory: Boolean, capturePreview: Boolean = false) {
         val view = webView
         val window = windows.selected
-        window.home = activePage != Page.BROWSER && !(activePage == Page.SEARCH && searchFromBrowser)
-        val url = browserUrl ?: window.url
-        val title = if (view != null && failedUrl == null && view.url == url) {
-            view.title
-        } else {
-            window.title.takeIf { window.url == url }
-        }
-        window.rememberAddress(url, title)
-        if (!window.home && view != null && failedUrl == null && window.url == url && view.url == url) {
+        val memory = window.rememberPage(
+            pageState = pageState,
+            hasBrowserPage = navigation.hasBrowserPage,
+            loadedPage = view?.let { BrowserWindows.LoadedPage(it.url) { it.title } },
+            saveHistory = saveHistory
+        )
+        if (view != null && memory.rememberVisuals) {
             siteIcon?.let(window::rememberFavicon)
-            if (capturePreview && !isIncognito && binding.progress.visibility != View.VISIBLE) {
+            val takePreview = memory.shouldCapturePreview(capturePreview, isIncognito) {
+                binding.progress.visibility == View.VISIBLE
+            }
+            if (takePreview) {
                 drawWindowPreview(view)?.let { window.preview = it }
             }
         }
-        if (saveHistory && view != null) window.history = saveWindowHistory(view)
+        if (memory.saveHistory) {
+            checkpointWindowHistory(window, memory.historyUrl)
+        }
+    }
+
+    private fun checkpointWindowHistory(window: BrowserWindows.Window, url: String?) {
+        if (url == null) return
+        webSession.saveHistory(url)?.let { window.rememberHistory(url, it) }
     }
 
     private fun drawWindowPreview(view: WebView): Bitmap? {
@@ -874,27 +941,12 @@ class MainActivity : AppearanceActivity() {
         }
     }
 
-    private fun saveWindowHistory(view: WebView): Bundle? {
-        if (failedUrl != null || browserUrl == null || view.url != browserUrl) return null
-        if (view.copyBackForwardList().size > MAX_WINDOW_HISTORY_ENTRIES) return null
-        val history = Bundle()
-        if (view.saveState(history) == null) return null
-        val parcel = Parcel.obtain()
-        return try {
-            parcel.writeBundle(history)
-            history.takeIf { parcel.dataSize() <= MAX_WINDOW_HISTORY_BYTES }
-        } finally {
-            parcel.recycle()
-        }
-    }
-
     private fun restoreWindowContent(legacyState: Bundle? = null): Boolean {
         val window = windows.selected
-        val history = window.history ?: legacyState
         val url = window.url
-        if (url == null && history == null) return false
-        window.history = null
+        if (url == null && window.history == null && legacyState == null) return false
         val view = obtainWebView() ?: return false
+        val history = window.takeHistory() ?: legacyState
         val restored = history?.let(view::restoreState)?.currentItem
         if (restored != null) {
             updateAddress(restored.url)
@@ -905,25 +957,8 @@ class MainActivity : AppearanceActivity() {
         return true
     }
 
-    private fun releaseWebView(stopLoading: Boolean = true) {
-        val view = webView ?: return
-        webView = null
-        webDebugScript = null
-        recordedVisit = null
-        try {
-            if (stopLoading) {
-                view.webChromeClient = null
-                view.setDownloadListener(null)
-                view.stopLoading()
-            }
-        } finally {
-            binding.webContent.removeView(view)
-            view.destroy()
-        }
-    }
-
     private fun showPageLoadError(url: String) {
-        failedUrl = url
+        pageState.markLoadError(url)
         setSiteIcon(null)
         setConnectionStatus(null)
         binding.pageError.visibility = View.VISIBLE
@@ -937,20 +972,15 @@ class MainActivity : AppearanceActivity() {
         if (isIncognito) return
         browserPreferences.edit().putBoolean(WEB_DEBUG_ENABLED, enabled).apply()
         val view = webView ?: return
-        if (enabled) {
-            if (webDebugScript == null) webDebugScript = Eruda.registerAtDocumentStart(view)
-        } else {
-            webDebugScript?.remove()
-            webDebugScript = null
-        }
-        if (!enabled || (activePage == Page.BROWSER && failedUrl == null)) {
+        webSession.updateDebugScript(enabled)
+        if (!enabled || (activePage == Page.BROWSER && pageState.failedUrl == null)) {
             Eruda.setEnabled(view, enabled)
         }
     }
 
     private fun enableWebDebugIfReady(view: WebView, url: String) {
         // Covers older WebViews and loads that were already in progress when debugging was enabled.
-        if (!isIncognito && webDebugEnabled && failedUrl == null && url == view.url) {
+        if (!isIncognito && webDebugEnabled && pageState.failedUrl == null && url == view.url) {
             Eruda.setEnabled(view, true)
         }
     }
@@ -959,10 +989,10 @@ class MainActivity : AppearanceActivity() {
         closeSearch.setOnClickListener { closeSearchPage() }
         submitSearch.setOnClickListener { submitQuery(query.text.toString()) }
         copyPageLink.setOnClickListener {
-            browserUrl?.let { copyText(R.string.page_link, it, R.string.page_link_copied) }
+            pageState.url?.let { copyText(R.string.page_link, it) }
         }
         editPageLink.setOnClickListener {
-            val url = browserUrl ?: return@setOnClickListener
+            val url = pageState.url ?: return@setOnClickListener
             query.error = null
             query.setText(url)
             query.setSelection(query.length())
@@ -982,14 +1012,6 @@ class MainActivity : AppearanceActivity() {
             submitQuery(query.text.toString())
             true
         }
-        historyAdapter = SearchHistoryAdapter(
-            this@MainActivity,
-            onOpen = ::submitQuery,
-            onDelete = { entry ->
-                searchHistory.remove(entry)
-                refreshSearchHistory()
-            }
-        )
         history.itemsCanFocus = true
         history.emptyView = emptyHistory
         history.adapter = historyAdapter
@@ -997,8 +1019,7 @@ class MainActivity : AppearanceActivity() {
     }
 
     private fun showSearchPage(fromBrowser: Boolean = false) {
-        searchFromBrowser = fromBrowser
-        showPage(Page.SEARCH)
+        showPage(Page.SEARCH, fromBrowserSearch = fromBrowser)
         refreshSearchHistory()
         refreshCurrentPageCard()
         focusSearchInput()
@@ -1007,7 +1028,7 @@ class MainActivity : AppearanceActivity() {
     private fun closeSearchPage() {
         if (searchFromBrowser) clearSearchInput()
         dismissKeyboard()
-        showPage(if (searchFromBrowser) Page.BROWSER else Page.START)
+        showPage(navigation.searchReturnPage)
     }
 
     private fun clearSearchInput() {
@@ -1018,7 +1039,7 @@ class MainActivity : AppearanceActivity() {
 
     private fun refreshCurrentPageCard() {
         if (activePage != Page.SEARCH) return
-        val url = browserUrl.takeIf { searchFromBrowser }
+        val url = pageState.url.takeIf { searchFromBrowser }
         searchPage.currentPageCard.visibility = if (url == null) View.GONE else View.VISIBLE
         if (url == null) return
 
@@ -1035,7 +1056,6 @@ class MainActivity : AppearanceActivity() {
     }
 
     private fun confirmClearSearchHistory() {
-        clearHistoryDialog?.dismiss()
         dismissKeyboard()
         val dialog = BottomSheetDialog(this, R.string.confirm_clear_search_history)
         dialog.addAction(R.string.cancel)
@@ -1043,9 +1063,7 @@ class MainActivity : AppearanceActivity() {
             searchHistory.clear()
             refreshSearchHistory()
         }
-        dialog.setOnDismissListener { if (clearHistoryDialog === dialog) clearHistoryDialog = null }
-        clearHistoryDialog = dialog
-        dialog.show()
+        clearSearchHistorySheet.show(dialog)
     }
 
     private fun focusSearchInput() {
@@ -1054,19 +1072,9 @@ class MainActivity : AppearanceActivity() {
         query.post {
             if (activePage == Page.SEARCH && query.hasFocus()) {
                 getSystemService(InputMethodManager::class.java)
-                    ?.showSoftInput(query, InputMethodManager.SHOW_IMPLICIT)
+                    ?.showSoftInput(query, 0)
             }
         }
-    }
-
-    private fun setSearchProtocol(protocol: String) {
-        focusSearchInput()
-        val query = searchPage.query
-        val input = query.text
-        val prefixLength = searchHostStart(input)
-        val cursor = query.selectionEnd.takeIf { it >= 0 } ?: input.length
-        input.replace(0, prefixLength, protocol)
-        query.setSelection((cursor - prefixLength + protocol.length).coerceIn(protocol.length, input.length))
     }
 
     private fun moveSearchCursor(towardLeft: Boolean) {
@@ -1080,32 +1088,24 @@ class MainActivity : AppearanceActivity() {
         }
     }
 
-    private fun addWwwPrefix(prefix: String) {
-        focusSearchInput()
-        val query = searchPage.query
-        val input = query.text
-        val hostStart = searchHostStart(input)
-        if (input.startsWith(prefix, hostStart, ignoreCase = true)) return
-
-        val cursor = query.selectionEnd.takeIf { it >= 0 } ?: input.length
-        input.insert(hostStart, prefix)
-        query.setSelection(maxOf(cursor, hostStart) + prefix.length)
+    private fun setSearchProtocol(protocol: String) = editSearchInput { input, _, end ->
+        SearchAddressEditor.replaceProtocol(input, end, protocol)
     }
 
-    private fun searchHostStart(input: CharSequence): Int =
-        HTTP_PREFIX.find(input)?.value?.length
-            ?: input.indexOfFirst { !it.isWhitespace() }.takeIf { it >= 0 }
-            ?: input.length
+    private fun addWwwPrefix(prefix: String) = editSearchInput { input, _, end ->
+        SearchAddressEditor.addWwwPrefix(input, end, prefix)
+    }
 
-    private fun insertSearchText(value: String) {
+    private fun insertSearchText(value: String) = editSearchInput { input, start, end ->
+        SearchAddressEditor.replaceSelection(input, start, end, value)
+    }
+
+    private fun editSearchInput(createEdit: (CharSequence, Int, Int) -> SearchAddressEditor.Edit?) {
         focusSearchInput()
         val query = searchPage.query
-        val input = query.text
-        val selectionStart = query.selectionStart.takeIf { it >= 0 } ?: input.length
-        val selectionEnd = query.selectionEnd.takeIf { it >= 0 } ?: selectionStart
-        val start = minOf(selectionStart, selectionEnd)
-        input.replace(start, maxOf(selectionStart, selectionEnd), value)
-        query.setSelection(start + value.length)
+        val edit = createEdit(query.text, query.selectionStart, query.selectionEnd) ?: return
+        query.text.replace(edit.start, edit.end, edit.replacement)
+        query.setSelection(edit.cursor.coerceIn(0, query.length()))
     }
 
     private fun showStartPage() {
@@ -1113,86 +1113,72 @@ class MainActivity : AppearanceActivity() {
         showPage(Page.START)
     }
 
-    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        downloads.onActivityResult(requestCode, resultCode, data)
-        if (resultCode != RESULT_OK) return
-        if (!isIncognito && (requestCode == INCOGNITO_QR_REQUEST || requestCode == INCOGNITO_LIBRARY_REQUEST)) return
-        when (requestCode) {
-            QR_REQUEST, INCOGNITO_QR_REQUEST -> data?.getStringExtra(QrScanActivity.RESULT_CONTENT)
-                ?.takeUnless(String::isBlank)?.let(::showQrResult)
-            LIBRARY_REQUEST, INCOGNITO_LIBRARY_REQUEST -> data?.getStringExtra(BrowserLibraryActivity.SELECTED_URL)
-                ?.takeIf(BrowserAddress::isWebUrl)?.let(::open)
+    private fun registerPageResult(
+        extra: String,
+        fromIncognito: Boolean = false,
+        onResult: (String) -> Unit
+    ) = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == RESULT_OK && (!fromIncognito || isIncognito)) {
+            result.data?.getStringExtra(extra)?.let(onResult)
         }
     }
 
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray
-    ) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        downloads.onRequestPermissionsResult(requestCode, grantResults)
-        pageQrShare.onRequestPermissionsResult(requestCode, grantResults)
-        if (requestCode == HomeWeather.LOCATION_REQUEST) updateHomeWeather()
+    private fun handleScanResult(content: String) {
+        if (content.isNotBlank()) showQrResult(content)
+    }
+
+    private fun handleLibraryResult(url: String) {
+        if (BrowserAddress.isWebUrl(url)) open(url)
     }
 
     private fun showQrResult(content: String) {
-        val address = BrowserAddress.scannedWebUrl(content)
-        val resultText = address ?: content
-        val resultType = if (address != null) R.string.qr_result_website else R.string.qr_result_text
+        val resolution = QrScanResolution.resolve(content)
+        val resultText = resolution.displayText
+        val resultType = if (resolution.isWebsite) R.string.qr_result_website else R.string.qr_result_text
         scannedContent = content
         with(qrResultPage) {
             qrContentType.setText(resultType)
             qrContent.text = resultText
-            qrContent.textDirection = if (address != null) View.TEXT_DIRECTION_LTR else View.TEXT_DIRECTION_FIRST_STRONG
+            qrContent.textDirection = if (resolution.isWebsite) View.TEXT_DIRECTION_LTR else View.TEXT_DIRECTION_FIRST_STRONG
             qrContentScroll.scrollTo(0, 0)
             qrCopyResult.setOnClickListener {
-                copyText(resultType, resultText, R.string.qr_result_copied)
+                copyText(resultType, resultText)
             }
-            qrResultAction.setText(if (address != null) R.string.qr_visit_now else R.string.qr_search_now)
+            qrResultAction.setText(if (resolution.isWebsite) R.string.qr_visit_now else R.string.qr_search_now)
             qrResultAction.setOnClickListener {
-                if (address == null && !isIncognito) searchHistory.record(content.trim())
-                open(address ?: BrowserAddress.bingSearchUrl(content))
+                if (!resolution.isWebsite && !isIncognito) searchHistory.record(content.trim())
+                open(resolution.webAddress ?: BrowserAddress.bingSearchUrl(content))
             }
         }
         showPage(Page.QR_RESULT)
     }
 
-    private fun copyText(label: Int, text: String, confirmation: Int) {
+    private fun copyText(label: Int, text: String) {
         val clipboard = getSystemService(ClipboardManager::class.java) ?: return
         clipboard.setPrimaryClip(ClipData.newPlainText(getString(label), text))
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            Toast.makeText(this, confirmation, Toast.LENGTH_SHORT).show()
-        }
     }
 
-    private fun showPage(page: Page) {
+    private fun showPage(page: Page, fromBrowserSearch: Boolean = searchFromBrowser) {
         clearExitConfirmation()
-        activePage = page
-        val isBrowser = page == Page.BROWSER
-        val isStart = page == Page.START
-        val managingWindows = isWindowManagerShowing
-        if (page != Page.SEARCH) searchFromBrowser = false
-        if (page != Page.QR_RESULT) scannedContent = null
-        layout.browserShell.visibility = when {
-            settingsOpen -> View.GONE
-            !isStart && !isBrowser -> View.GONE
-            managingWindows -> View.INVISIBLE
-            else -> View.VISIBLE
+        navigation.show(page, fromBrowserSearch)
+        val display = navigation.displayState(isWindowManagerShowing, isIncognito)
+        if (!display.keepQrContent) scannedContent = null
+        layout.browserShell.visibility = when (display.shellVisibility) {
+            ShellVisibility.GONE -> View.GONE
+            ShellVisibility.INVISIBLE -> View.INVISIBLE
+            ShellVisibility.VISIBLE -> View.VISIBLE
         }
-        startView.showWhen(isStart)
+        startView.showWhen(display.showStart)
         updateHomeWeather()
-        searchView.showWhen(!settingsOpen && page == Page.SEARCH)
-        qrResultView.showWhen(!settingsOpen && page == Page.QR_RESULT)
-        if (settingsOpen) settingsView.value.root.visibility = View.VISIBLE
+        searchView.showWhen(display.showSearch)
+        qrResultView.showWhen(display.showQrResult)
+        if (display.showSettings) settingsView.value.root.visibility = View.VISIBLE
         else settingsView.ifInitialized()?.root?.visibility = View.GONE
-        browserView.showWhen(isBrowser)
-        navigationView.showWhen(isBrowser)
-        if (isStart || isBrowser) {
+        browserView.showWhen(display.showBrowser)
+        navigationView.showWhen(display.showBrowser)
+        if (display.showToolbar) {
             val controls = toolbar.root
-            val toolbarWidth = if (isBrowser) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT
+            val toolbarWidth = if (display.showBrowser) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT
             val params = controls.layoutParams
             if (params.width != toolbarWidth) {
                 params.width = toolbarWidth
@@ -1200,45 +1186,28 @@ class MainActivity : AppearanceActivity() {
             }
             updateWindowCount()
         }
-        if (isBrowser) {
+        if (display.showBrowser) {
             updateAddressLabel()
             updateNavigationButtons()
         }
-        val pageTitle = if (isBrowser) webView?.title else null
-        title = when {
-            settingsOpen -> getString(R.string.browser_menu_settings)
-            managingWindows -> getString(if (isIncognito) R.string.browser_incognito_windows else R.string.browser_windows_page)
-            isIncognito -> getString(R.string.browser_menu_incognito)
-            else -> pageTitle?.takeIf { it.isNotBlank() } ?: getString(R.string.app_name)
+        title = when (display.title) {
+            Title.SETTINGS -> getString(R.string.browser_menu_settings)
+            Title.WINDOWS -> getString(R.string.browser_windows_page)
+            Title.INCOGNITO_WINDOWS -> getString(R.string.browser_incognito_windows)
+            Title.INCOGNITO -> getString(R.string.browser_menu_incognito)
+            Title.WEB_PAGE -> webView?.title?.takeIf(String::isNotBlank) ?: getString(R.string.app_name)
+            Title.APP -> getString(R.string.app_name)
         }
         updateBookmarkButton()
-        updateWindowColors(page)
-    }
-
-    @Suppress("DEPRECATION")
-    private fun updateWindowColors(page: Page) {
-        val managingWindows = isWindowManagerShowing
         window.setBackgroundDrawableResource(
-            when {
-                settingsOpen -> R.color.settings_background
-                managingWindows -> R.drawable.window_manager_surface
-                page == Page.START -> R.drawable.start_page_surface
-                page == Page.BROWSER -> R.color.start_page_search_surface
-                else -> R.color.start_page_background
+            when (display.background) {
+                Background.SETTINGS -> R.color.settings_background
+                Background.WINDOWS -> R.drawable.window_manager_surface
+                Background.START -> R.drawable.start_page_surface
+                Background.BROWSER -> R.color.start_page_search_surface
+                Background.DEFAULT -> R.color.start_page_background
             }
         )
-        if (Build.VERSION.SDK_INT < 35) {
-            val background = getColor(
-                if (managingWindows || page == Page.BROWSER) R.color.start_page_search_surface
-                else R.color.start_page_background
-            )
-            window.statusBarColor = background
-            window.navigationBarColor = when {
-                Build.VERSION.SDK_INT < 27 -> Color.BLACK
-                managingWindows -> getColor(R.color.start_page_glow)
-                else -> background
-            }
-        }
     }
 
     private fun submitQuery(input: String) {
@@ -1256,10 +1225,10 @@ class MainActivity : AppearanceActivity() {
     private fun open(url: String) {
         dismissKeyboard()
         if (activePage != Page.BROWSER) {
-            if (!searchFromBrowser) {
-                releaseWebView()
+            if (!navigation.hasBrowserPage) {
+                webSession.release()
                 windows.selected.clear()
-                browserUrl = null
+                pageState.updateAddress(null)
                 updateNavigationButtons()
             }
             showPage(Page.BROWSER)
@@ -1273,10 +1242,9 @@ class MainActivity : AppearanceActivity() {
             showStartPage()
             return
         }
-        val saved = windows.selected.history
-        windows.selected.history = null
+        val saved = windows.selected.takeHistory()
         if (view.url == null && saved != null) view.restoreState(saved)
-        failedUrl = null
+        pageState.clearLoadError()
         binding.pageError.visibility = View.GONE
         setSiteIcon(null)
         setConnectionStatus(null)
@@ -1284,28 +1252,21 @@ class MainActivity : AppearanceActivity() {
         view.loadUrl(url)
     }
 
-    private fun dismissKeyboard() {
-        getSystemService(InputMethodManager::class.java)
-            ?.hideSoftInputFromWindow(window.decorView.windowToken, 0)
-    }
+    private fun dismissKeyboard() = window.decorView.hideKeyboard()
 
     private fun updateAddress(url: String) {
-        if (browserUrl != url) {
-            setSiteIcon(null)
-            browserUrl = url
-        }
+        if (pageState.updateAddress(url)) setSiteIcon(null)
         updateAddressLabel()
         updateBookmarkButton()
         refreshCurrentPageCard()
     }
 
-    private fun currentWebTitle(): String? = webView?.takeIf {
-        failedUrl == null && browserUrl != null && it.url == browserUrl
-    }?.title?.takeIf(String::isNotBlank)
+    private fun currentWebTitle(): String? = webView?.takeIf { pageState.matchesCurrentAddress(it.url) }
+        ?.title?.takeIf(String::isNotBlank)
 
     private fun updateAddressLabel(pageTitle: String? = currentWebTitle()) {
         val browser = browserView.ifInitialized() ?: return
-        val label = pageTitle ?: browserUrl.orEmpty()
+        val label = pageTitle ?: pageState.url.orEmpty()
         with(browser.address) {
             textDirection = if (pageTitle == null) View.TEXT_DIRECTION_LTR else View.TEXT_DIRECTION_FIRST_STRONG
             if (text != label) text = label
@@ -1315,17 +1276,17 @@ class MainActivity : AppearanceActivity() {
 
     private fun updateCommittedConnection(view: WebView, committedUrl: String) {
         val currentUrl = view.url ?: return
-        if (failedUrl != null || currentUrl != browserUrl) return
-        val current = Uri.parse(currentUrl)
-        val committed = Uri.parse(committedUrl)
-        if (current.scheme != committed.scheme || current.encodedAuthority != committed.encodedAuthority) return
-
-        val status = when (current.scheme) {
-            "https" -> ConnectionStatus.ENCRYPTED.takeIf { view.certificate != null }
-            "http" -> ConnectionStatus.UNENCRYPTED
-            else -> null
+        if (!pageState.matchesCurrentAddress(currentUrl)) return
+        when (val update = BrowserPageSecurity.evaluate(currentUrl, committedUrl, view.certificate != null)) {
+            PageSecurityUpdate.Keep -> return
+            PageSecurityUpdate.Hide -> setConnectionStatus(null)
+            is PageSecurityUpdate.Show -> setConnectionStatus(
+                when (update.security) {
+                    PageSecurity.ENCRYPTED -> ConnectionStatus.ENCRYPTED
+                    PageSecurity.UNENCRYPTED -> ConnectionStatus.UNENCRYPTED
+                }
+            )
         }
-        setConnectionStatus(status)
     }
 
     private fun setConnectionStatus(status: ConnectionStatus?) {
@@ -1345,9 +1306,9 @@ class MainActivity : AppearanceActivity() {
     }
 
     private fun restoreSiteIcon(view: WebView) {
-        if (siteIcon != null || failedUrl != null) return
+        if (siteIcon != null || pageState.failedUrl != null) return
         val entry = view.copyBackForwardList().currentItem ?: return
-        if (entry.url == browserUrl) entry.favicon?.let { showPageFavicon(entry.url, it) }
+        if (pageState.matchesCurrentAddress(entry.url)) entry.favicon?.let { showPageFavicon(entry.url, it) }
     }
 
     private fun showPageFavicon(url: String, icon: Bitmap) {
@@ -1355,7 +1316,7 @@ class MainActivity : AppearanceActivity() {
         setSiteIcon(icon)
         refreshManagedWindow()
         if (isIncognito) return
-        recordedVisit?.takeIf { it.url == url }?.let { BrowserHistory.updateFavicon(this, it, icon) }
+        pageState.recordedVisitFor(url)?.let { BrowserHistory.updateFavicon(this, it, icon) }
         bookmarks.updateFavicon(url, icon)
     }
 
@@ -1379,12 +1340,10 @@ class MainActivity : AppearanceActivity() {
     }
 
     private fun handleHomeBack() {
-        val now = SystemClock.elapsedRealtime()
-        if (now < exitConfirmationDeadline) {
+        if (navigation.confirmExit(SystemClock.elapsedRealtime())) {
             exitBrowser()
             return
         }
-        exitConfirmationDeadline = now + EXIT_CONFIRMATION_MS
         with(exitHint) {
             removeCallbacks(hideExitHint)
             if (visibility != View.VISIBLE) {
@@ -1392,13 +1351,12 @@ class MainActivity : AppearanceActivity() {
                 visibility = View.VISIBLE
                 animate().alpha(1f).setDuration(EXIT_HINT_FADE_MS).start()
             }
-            postDelayed(hideExitHint, EXIT_CONFIRMATION_MS)
+            postDelayed(hideExitHint, MainNavigation.EXIT_CONFIRMATION_MS)
         }
     }
 
     private fun clearExitConfirmation() {
-        if (exitConfirmationDeadline == 0L) return
-        exitConfirmationDeadline = 0L
+        if (!navigation.clearExitConfirmation()) return
         with(exitHint) {
             removeCallbacks(hideExitHint)
             animate().cancel()
@@ -1409,32 +1367,42 @@ class MainActivity : AppearanceActivity() {
     private fun exitBrowser() {
         clearExitConfirmation()
         menuDialog?.dismiss()
-        closeWindowsDialog?.dismiss()
+        closeWindowsSheet.dismiss()
         finish()
     }
 
     private fun goBackFromBrowserPage() {
-        val view = webView
-        if (view?.canGoBack() == true) view.goBack() else showStartPage()
+        performBackAction(navigation.browserBack(webView?.canGoBack() == true))
     }
 
-    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
-    override fun onBackPressed() {
-        when {
-            settingsOpen -> closeSettings()
-            isWindowManagerShowing -> hideWindows()
-            activePage == Page.START && isIncognito -> exitIncognito()
-            activePage == Page.START -> handleHomeBack()
-            activePage == Page.SEARCH -> closeSearchPage()
-            activePage == Page.QR_RESULT -> showStartPage()
-            else -> goBackFromBrowserPage()
+    private fun handleSystemBack() {
+        if (videoFullscreen.exit()) return
+        performBackAction(navigation.systemBack(isWindowManagerShowing, isIncognito) {
+            webView?.canGoBack() == true
+        })
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) videoFullscreen.hideBars()
+    }
+
+    private fun performBackAction(action: BackAction) {
+        when (action) {
+            BackAction.CLOSE_SETTINGS -> closeSettings()
+            BackAction.CLOSE_WINDOWS -> hideWindows()
+            BackAction.CLOSE_SEARCH -> closeSearchPage()
+            BackAction.EXIT_INCOGNITO -> exitIncognito()
+            BackAction.CONFIRM_EXIT -> handleHomeBack()
+            BackAction.GO_BACK_IN_WEB_VIEW -> webView?.goBack()
+            BackAction.SHOW_HOME -> showStartPage()
         }
     }
 
     override fun onStart() {
         super.onStart()
         updateBookmarkButton()
-        webView?.onResume()
+        webSession.resume()
     }
 
     override fun onResume() {
@@ -1455,14 +1423,12 @@ class MainActivity : AppearanceActivity() {
 
     override fun onStop() {
         clearExitConfirmation()
-        webView?.onPause()
+        webSession.pause()
         super.onStop()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        downloads.save(outState)
-        pageQrShare.save(outState)
         outState.putBoolean(SETTINGS_VISIBLE, settingsOpen)
         if (isIncognito) {
             val regularPage = if (regularWindows.selected.home) Page.START else Page.BROWSER
@@ -1477,25 +1443,29 @@ class MainActivity : AppearanceActivity() {
         outState.putBundle(BROWSER_WINDOWS_STATE, regularWindows.save())
     }
 
-    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
-    override fun onRetainNonConfigurationInstance(): Any? {
-        val session = incognitoSession?.takeIf { retainIncognitoOnRecreate } ?: return null
-        rememberActiveWindow(saveHistory = true)
-        incognitoSession = null
-        return session
-    }
-
     override fun onDestroy() {
+        // Keep the in-memory incognito session across recreations (locale, font scale, appearance);
+        // the ViewModel drops it when the activity actually finishes.
+        if (isChangingConfigurations && isIncognito) {
+            rememberActiveWindow(saveHistory = true)
+            val draft = searchView.ifInitialized()?.query?.takeIf { activePage == Page.SEARCH }?.let {
+                MainNavigation.SearchDraft(it.text.toString(), it.selectionStart, it.selectionEnd)
+            }
+            incognitoSession?.retainedUi = navigation.retainIncognitoUi(draft, scannedContent, isWindowManagerShowing)
+            retainedIncognito.session = incognitoSession
+            incognitoSession = null
+        }
         weather?.close()
         updates.close()
         menuDialog?.dismiss()
-        closeWindowsDialog?.dismiss()
-        bookmarkEditor?.dismiss()
-        clearHistoryDialog?.dismiss()
-        incognitoDownloadDialog?.dismiss()
+        closeWindowsSheet.dismiss()
+        bookmarkEditorSheet.dismiss()
+        clearSearchHistorySheet.dismiss()
+        incognitoDownloadSheet.dismiss()
         settingsView.ifInitialized()?.close()
         pageQrShare.close()
-        releaseWebView()
+        webSession.release()
+        blobDownloads.close()
         incognitoSession?.clearProfiles()
         super.onDestroy()
     }

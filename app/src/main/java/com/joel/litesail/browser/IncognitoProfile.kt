@@ -2,6 +2,8 @@ package com.joel.litesail.browser
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.PackageManager
+import android.webkit.CookieManager
 import android.webkit.WebView
 import androidx.webkit.Profile
 import androidx.webkit.ProfileStore
@@ -25,6 +27,8 @@ internal class IncognitoProfile private constructor() {
     } catch (_: UnsupportedOperationException) {
         false
     }
+
+    fun downloadCookies(): CookieManager? = profile?.cookieManager
 
     fun clear() {
         val session = profile
@@ -73,8 +77,7 @@ internal class IncognitoProfile private constructor() {
                 preferences.getBoolean(CLEANUP_PENDING, false)
             } else {
                 // On upgrade, scan once for profiles written before we tracked pending cleanup.
-                @Suppress("DEPRECATION")
-                val info = context.packageManager.getPackageInfo(context.packageName, 0)
+                val info = context.packageManager.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0))
                 (info.firstInstallTime != info.lastUpdateTime).also { updated ->
                     if (!updated) preferences.edit().putBoolean(CLEANUP_PENDING, false).apply()
                 }

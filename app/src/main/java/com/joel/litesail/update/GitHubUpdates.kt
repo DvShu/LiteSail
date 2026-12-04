@@ -1,6 +1,5 @@
 package com.joel.litesail.update
 
-import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
@@ -9,24 +8,49 @@ import javax.net.ssl.HttpsURLConnection
 
 private const val REPOSITORY = "DvShu/LiteSail"
 private const val REPOSITORY_API_URL = "https://api.github.com/repos/$REPOSITORY"
+private const val RELEASE_DOWNLOADS = "https://github.com/$REPOSITORY/releases/download/"
 private const val PROXY_URL = "https://gh-proxy.org/"
 private const val REQUEST_TIMEOUT_MS = 4_000
-private val releaseTag = Regex("v[0-9]+\\.[0-9]+\\.[0-9]+")
+private val versionNamePattern = Regex("[0-9]+\\.[0-9]+\\.[0-9]+")
+private val releaseTag = Regex("v${versionNamePattern.pattern}")
+private val legacyDownloadTitle = Regex("""LiteSail-(${releaseTag.pattern})(?: \([1-9][0-9]*\))?\.apk""")
 
-internal class AppUpdate private constructor(tag: String, val releaseNotes: String?) {
+private fun apkFileName(tag: String) = "LiteSail-$tag.apk"
+
+private fun compareVersions(first: String, second: String): Int {
+    val firstParts = first.split('.')
+    val secondParts = second.split('.')
+    for (index in firstParts.indices) {
+        val comparison = firstParts[index].toBigInteger().compareTo(secondParts[index].toBigInteger())
+        if (comparison != 0) return comparison
+    }
+    return 0
+}
+
+internal class AppUpdate private constructor(val tag: String, val releaseNotes: String?) {
     val versionName = tag.removePrefix("v")
-    val fileName = "LiteSail-$tag.apk"
-    val downloadUrl = "${PROXY_URL}https://github.com/$REPOSITORY/releases/download/$tag/$fileName"
+    val fileName = apkFileName(tag)
+    val downloadUrl = "$PROXY_URL$RELEASE_DOWNLOADS$tag/$fileName"
 
     companion object {
+        fun trackedTag(savedTag: String?, source: String?, title: String?): String? =
+            savedTag?.takeIf(releaseTag::matches) ?: tagFromDownloadUrl(source)
+                ?: title?.let { legacyDownloadTitle.matchEntire(it)?.groupValues?.get(1) }
+
+        fun tagFromDownloadUrl(url: String?): String? {
+            val source = url?.removePrefix(PROXY_URL) ?: return null
+            val tag = source.removePrefix(RELEASE_DOWNLOADS).substringBefore('/')
+            return tag.takeIf { releaseTag.matches(it) && source == "$RELEASE_DOWNLOADS$it/${apkFileName(it)}" }
+        }
+
         fun fromTag(
             tag: String,
             currentVersion: String,
             loadReleaseNotes: (String) -> String? = { null }
         ): AppUpdate? {
-            if (!releaseTag.matches(tag) || tag.removePrefix("v") == currentVersion.removePrefix("v")) {
-                return null
-            }
+            val installedVersion = currentVersion.removePrefix("v")
+            if (!releaseTag.matches(tag) || !versionNamePattern.matches(installedVersion)) return null
+            if (compareVersions(tag.removePrefix("v"), installedVersion) <= 0) return null
             return AppUpdate(tag, loadReleaseNotes(tag))
         }
     }
@@ -40,17 +64,32 @@ internal object GitHubUpdates {
     }
 
     fun check(currentVersion: String): Result {
-        val tags = fetchJson("$REPOSITORY_API_URL/tags?per_page=1", ::JSONArray) ?: return Result.Unavailable
-        val tag = tags.optJSONObject(0)?.optString("name") ?: return Result.Unavailable
-        if (!releaseTag.matches(tag)) return Result.Unavailable
-        val update = AppUpdate.fromTag(tag, currentVersion, ::fetchReleaseNotes)
-        return if (update == null) Result.UpToDate else Result.Available(update)
+        val release = fetchJson("$REPOSITORY_API_URL/releases/latest", ::JSONObject) ?: return Result.Unavailable
+        val assets = release.optJSONArray("assets")
+        val uploadedAssets = buildSet {
+            if (assets != null) {
+                for (index in 0 until assets.length()) {
+                    val asset = assets.optJSONObject(index) ?: continue
+                    if (asset.optString("state") == "uploaded") add(asset.optString("name"))
+                }
+            }
+        }
+        return evaluateRelease(
+            tag = release.optString("tag_name"),
+            currentVersion = currentVersion,
+            published = !release.optBoolean("draft", true) && !release.optBoolean("prerelease", true) &&
+                (release.opt("published_at") as? String)?.isNotBlank() == true,
+            uploadedAssets = uploadedAssets,
+            releaseNotes = (release.opt("body") as? String)?.trim()?.takeIf(String::isNotEmpty)
+        )
     }
 
-    private fun fetchReleaseNotes(tag: String): String? {
-        val release = fetchJson("$REPOSITORY_API_URL/releases/tags/$tag", ::JSONObject) ?: return null
-        if (release.optString("tag_name") != tag) return null
-        return (release.opt("body") as? String)?.trim()?.takeIf(String::isNotEmpty)
+    fun evaluateRelease(
+        tag: String, currentVersion: String, published: Boolean, uploadedAssets: Set<String>, releaseNotes: String?
+    ): Result {
+        if (!published || !releaseTag.matches(tag) || apkFileName(tag) !in uploadedAssets) return Result.Unavailable
+        val update = AppUpdate.fromTag(tag, currentVersion) { releaseNotes }
+        return if (update == null) Result.UpToDate else Result.Available(update)
     }
 
     private fun <T> fetchJson(url: String, parse: (String) -> T): T? =

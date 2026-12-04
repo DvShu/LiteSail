@@ -3,7 +3,7 @@ package com.joel.litesail.browser
 import android.app.DownloadManager
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.Intent
+import android.database.ContentObserver
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -16,7 +16,6 @@ import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.animation.AnimationUtils
 import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputMethodManager
 import android.widget.BaseAdapter
 import android.widget.Toast
 import android.window.OnBackInvokedCallback
@@ -24,16 +23,18 @@ import android.window.OnBackInvokedDispatcher
 import com.joel.litesail.R
 import com.joel.litesail.databinding.ActivityDownloadsBinding
 import com.joel.litesail.databinding.ItemBrowserDownloadBinding
-import com.joel.litesail.databinding.ItemListDateBinding
 import com.joel.litesail.databinding.ViewDownloadClearBinding
 import com.joel.litesail.databinding.ViewDownloadSelectionMoreBinding
 import com.joel.litesail.ui.AppearanceActivity
 import com.joel.litesail.ui.BottomSheetDialog
+import com.joel.litesail.ui.BottomSheetHost
+import com.joel.litesail.ui.ListDateHeader
+import com.joel.litesail.ui.applyWindowInsets
+import com.joel.litesail.ui.groupRowsByDate
+import com.joel.litesail.ui.hideKeyboard
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
@@ -44,26 +45,25 @@ class DownloadsActivity : AppearanceActivity() {
     private val downloads = BrowserDownloads(this)
     private val handler = Handler(Looper.getMainLooper())
     private var worker: ExecutorService? = null
-    private var sheet: BottomSheetDialog? = null
+    private val bottomSheet = BottomSheetHost()
     private var records = emptyList<BrowserDownloadRecord>()
     private var emptyMessage = R.string.download_history_loading
     private val selectedIds = mutableSetOf<Long>()
     private var isSelecting = false
     private val selectionBack = OnBackInvokedCallback { setSelectionMode(false) }
     private val poll = Runnable { refresh(checkFiles = false) }
+    private val refreshSavedDownloads = Runnable { refresh(checkFiles = false) }
+    private val savedDownloadsObserver = object : ContentObserver(handler) {
+        override fun onChange(selfChange: Boolean) {
+            if (worker != null && !handler.hasCallbacks(refreshSavedDownloads)) handler.post(refreshSavedDownloads)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        downloads.restore(savedInstanceState)
         binding = ActivityDownloadsBinding.inflate(layoutInflater)
         setContentView(binding.root)
-        binding.root.setOnApplyWindowInsetsListener { view, insets ->
-            val areas = WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime()
-            val padding = insets.getInsets(areas)
-            view.setPadding(padding.left, padding.top, padding.right, padding.bottom)
-            updateStorageVisibility(insets)
-            insets
-        }
+        binding.root.applyWindowInsets(includeIme = true, onApplied = ::updateStorageVisibility)
         binding.downloadsBack.setOnClickListener { finish() }
         binding.downloadsEdit.setOnClickListener { setSelectionMode(true) }
         binding.downloadsSelectAll.setOnClickListener {
@@ -80,7 +80,7 @@ class DownloadsActivity : AppearanceActivity() {
         binding.downloadsSelectionMore.setOnClickListener { showSelectionMore() }
         binding.downloadSearch.setOnEditorActionListener { _, action, _ ->
             if (action != EditorInfo.IME_ACTION_SEARCH) return@setOnEditorActionListener false
-            hideKeyboard()
+            binding.root.hideKeyboard()
             true
         }
         binding.downloadSearch.addTextChangedListener(object : TextWatcher {
@@ -114,6 +114,7 @@ class DownloadsActivity : AppearanceActivity() {
     override fun onStart() {
         super.onStart()
         worker = Executors.newSingleThreadExecutor()
+        contentResolver.registerContentObserver(BrowserSavedDownloads.collection, true, savedDownloadsObserver)
     }
 
     override fun onResume() {
@@ -122,6 +123,8 @@ class DownloadsActivity : AppearanceActivity() {
     }
 
     override fun onStop() {
+        contentResolver.unregisterContentObserver(savedDownloadsObserver)
+        handler.removeCallbacks(refreshSavedDownloads)
         handler.removeCallbacks(poll)
         worker?.shutdownNow()
         worker = null
@@ -130,26 +133,13 @@ class DownloadsActivity : AppearanceActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        downloads.save(outState)
         if (isSelecting) outState.putLongArray(STATE_SELECTION, selectedIds.toLongArray())
     }
 
     override fun onDestroy() {
         if (isSelecting) onBackInvokedDispatcher.unregisterOnBackInvokedCallback(selectionBack)
-        sheet?.dismiss()
+        bottomSheet.dismiss()
         super.onDestroy()
-    }
-
-    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        downloads.onActivityResult(requestCode, resultCode, data)
-    }
-
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        downloads.onRequestPermissionsResult(requestCode, grantResults)
-        refresh()
     }
 
     private fun refresh(checkFiles: Boolean = true) {
@@ -189,7 +179,7 @@ class DownloadsActivity : AppearanceActivity() {
         if (isSelecting == enabled) return
         isSelecting = enabled
         if (enabled) {
-            hideKeyboard()
+            binding.root.hideKeyboard()
             binding.downloadSearch.clearFocus()
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, selectionBack)
         } else {
@@ -285,32 +275,21 @@ class DownloadsActivity : AppearanceActivity() {
         }
         dialog.setBody(content.root)
         dialog.addAction(R.string.cancel)
-        showSheet(dialog)
+        bottomSheet.show(dialog)
     }
 
     private fun confirmDeleteSelection() {
-        val selection = records.filter { it.id in selectedIds }
+        val selection = selectedIds.toSet()
         val dialog = BottomSheetDialog(this, R.string.download_history_delete_selected)
         dialog.setBody(ViewDownloadClearBinding.inflate(dialog.layoutInflater).root)
         dialog.addAction(R.string.cancel)
         dialog.addAction(R.string.download_history_delete) {
-            downloads.clearHistory(selection)
+            downloads.hideHistory(selection)
             records = downloads.visibleHistory(records)
             setSelectionMode(false)
             refresh(checkFiles = false)
         }
-        showSheet(dialog)
-    }
-
-    private fun showSheet(dialog: BottomSheetDialog) {
-        sheet?.dismiss()
-        sheet = dialog
-        dialog.setOnDismissListener { if (sheet === dialog) sheet = null }
-        dialog.show()
-    }
-
-    private fun hideKeyboard() {
-        getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(binding.root.windowToken, 0)
+        bottomSheet.show(dialog)
     }
 
     private fun statusLabel(record: BrowserDownloadRecord): Int {
@@ -340,8 +319,7 @@ class DownloadsActivity : AppearanceActivity() {
 
     private inner class DownloadAdapter : BaseAdapter() {
         private var rows = emptyList<DownloadHistoryRow>()
-        private val dateFormat = DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG)
-            .withLocale(resources.configuration.locales[0])
+        private val dateHeader = ListDateHeader(layoutInflater)
 
         fun replaceRows(newRows: List<DownloadHistoryRow>, rebind: Boolean) {
             if (!rebind && rows == newRows) return
@@ -353,8 +331,8 @@ class DownloadsActivity : AppearanceActivity() {
         override fun getItem(position: Int) = rows[position]
         override fun hasStableIds() = true
         override fun getItemId(position: Int) = when (val row = getItem(position)) {
-            is DownloadHistoryRow.Day -> -row.date.toEpochDay() - 2
-            is DownloadHistoryRow.Task -> row.record.id
+            is DownloadHistoryRow.Day -> (row.date.toEpochDay() shl 1) or 1L
+            is DownloadHistoryRow.Task -> row.record.id shl 1
         }
         override fun getViewTypeCount() = 2
         override fun getItemViewType(position: Int) = if (getItem(position) is DownloadHistoryRow.Day) 0 else 1
@@ -362,12 +340,7 @@ class DownloadsActivity : AppearanceActivity() {
         override fun isEnabled(position: Int) = rows.getOrNull(position) is DownloadHistoryRow.Task
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View = when (val row = getItem(position)) {
-            is DownloadHistoryRow.Day -> {
-                val item = convertView?.let(ItemListDateBinding::bind)
-                    ?: ItemListDateBinding.inflate(layoutInflater, parent, false)
-                item.root.text = dateFormat.format(row.date)
-                item.root
-            }
+            is DownloadHistoryRow.Day -> dateHeader.bind(row.date, convertView, parent)
             is DownloadHistoryRow.Task -> {
                 val item = convertView?.let(ItemBrowserDownloadBinding::bind)
                     ?: ItemBrowserDownloadBinding.inflate(layoutInflater, parent, false)
@@ -413,13 +386,14 @@ internal sealed interface DownloadHistoryRow {
 
 internal fun downloadHistoryRows(
     records: List<BrowserDownloadRecord>, query: String, untitled: String, zone: ZoneId = ZoneId.systemDefault()
-): List<DownloadHistoryRow> = buildList {
+): List<DownloadHistoryRow> {
     val matches = records.filter { (it.title?.takeIf(String::isNotBlank) ?: untitled).contains(query, ignoreCase = true) }
-    var previousDay: LocalDate? = null
-    for (record in matches.sortedByDescending(BrowserDownloadRecord::updatedAt)) {
-        val day = record.updatedAt.takeIf { it > 0 }?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
-        if (day != null && day != previousDay) add(DownloadHistoryRow.Day(day))
-        add(DownloadHistoryRow.Task(record))
-        previousDay = day
-    }
+    return groupRowsByDate(
+        entries = matches.sortedByDescending(BrowserDownloadRecord::updatedAt),
+        dateOf = { record ->
+            record.updatedAt.takeIf { it > 0 }?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+        },
+        dayRow = { DownloadHistoryRow.Day(it) },
+        entryRow = { DownloadHistoryRow.Task(it) }
+    )
 }

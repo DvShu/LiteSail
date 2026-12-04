@@ -38,8 +38,23 @@ internal object BrowserData {
         try {
             GeolocationPermissions.getInstance().clearAll()
             val storage = WebStorage.getInstance()
+            val cookies = CookieManager.getInstance()
+            var siteDataCleared = false
+            var cookiesCleared = false
+            fun complete() {
+                if (siteDataCleared && cookiesCleared) onResult(true)
+            }
+            // deleteBrowsingData covers storage and cache; cookies are cleared explicitly.
+            cookies.removeAllCookies {
+                cookies.flush()
+                cookiesCleared = true
+                complete()
+            }
             if (WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)) {
-                WebStorageCompat.deleteBrowsingData(storage) { onResult(true) }
+                WebStorageCompat.deleteBrowsingData(storage) {
+                    siteDataCleared = true
+                    complete()
+                }
                 return
             }
             // Older providers use the platform APIs for the default profile.
@@ -50,11 +65,8 @@ internal object BrowserData {
                 view.destroy()
             }
             storage.deleteAllData()
-            val cookies = CookieManager.getInstance()
-            cookies.removeAllCookies {
-                cookies.flush()
-                onResult(true)
-            }
+            siteDataCleared = true
+            complete()
         } catch (error: RuntimeException) {
             Log.w("LiteSail", "Unable to clear website data", error)
             onResult(false)

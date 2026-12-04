@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.CAMERA" />
-    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
 
@@ -16,6 +16,10 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.LiteSail"
         android:usesCleartextTraffic="true">
+        <service
+            android:name=".browser.SessionDownloadService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <activity
             android:name=".browser.BrowserLibraryActivity"
             android:exported="false"
@@ -45,10 +49,10 @@
             android:theme="@style/Theme.LiteSail.Scanner" />
         <activity
             android:name=".main.MainActivity"
-            android:enableOnBackInvokedCallback="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
+            android:enableOnBackInvokedCallback="true"
             android:exported="false"
-            android:windowSoftInputMode="adjustResize"
-            tools:targetApi="33" />
+            android:windowSoftInputMode="adjustResize" />
         <!-- Keep the launcher component for installed shortcuts and explicit launches. -->
         <activity-alias
             android:name=".MainActivity"

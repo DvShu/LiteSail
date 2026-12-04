@@ -1,111 +1,84 @@
 package com.joel.litesail.browser
 
-import android.Manifest
 import android.app.Activity
 import android.app.DownloadManager
 import android.database.Cursor
 import android.content.ActivityNotFoundException
 import android.content.ContentResolver
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
-import android.os.Bundle
 import android.os.Environment
 import android.provider.DocumentsContract
+import android.webkit.CookieManager
 import android.webkit.URLUtil
 import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import com.joel.litesail.R
+import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 
-internal class BrowserDownloads(
-    private val activity: Activity,
-    private val onUpdateQueued: (Long) -> Unit = {}
-) {
-    private data class FileRequest(
-        val url: Uri,
-        val name: String,
-        val userAgent: String?,
-        val mimeType: String?,
-        val isAppUpdate: Boolean = false
-    )
-
-    private var awaitingPermission: FileRequest? = null
+internal class BrowserDownloads(private val activity: ComponentActivity) {
     private val manager by lazy { activity.getSystemService(DownloadManager::class.java) }
     private val historyPreferences by lazy { activity.getSharedPreferences("download_history", Activity.MODE_PRIVATE) }
+    private val sessionDownloads by lazy { SessionDownloads(activity) }
+    private val documentPicker = activity.registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val file = result.data?.data?.takeIf { it.scheme == ContentResolver.SCHEME_CONTENT }
+            if (file != null && !openFile(file)) message(R.string.download_file_open_failed)
+        }
+    }
 
-    fun start(url: String?, userAgent: String?, contentDisposition: String?, mimeType: String?) {
+    fun start(
+        url: String?,
+        userAgent: String?,
+        contentDisposition: String?,
+        mimeType: String?,
+        pageUrl: String?,
+        cookieManager: CookieManager?,
+        incognito: Boolean
+    ) {
         val uri = url?.let(Uri::parse)?.normalizeScheme()
         if (uri == null || !BrowserAddress.isWebScheme(uri.scheme) || uri.host.isNullOrBlank()) {
             message(R.string.download_unsupported_url)
             return
         }
 
-        val name = downloadFileName(URLUtil.guessFileName(uri.toString(), contentDisposition, mimeType))
-        start(FileRequest(uri, name, userAgent, mimeType))
-    }
-
-    fun startAppUpdate(url: String, name: String) {
-        start(FileRequest(Uri.parse(url), name, null, "application/vnd.android.package-archive", isAppUpdate = true))
-    }
-
-    private fun start(request: FileRequest) {
-        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
-            activity.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
-        ) {
-            if (awaitingPermission != null) {
-                message(R.string.download_storage_permission_pending)
-                return
-            }
-            awaitingPermission = request
-            activity.requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), STORAGE_REQUEST)
-            return
-        }
-        enqueue(request)
-    }
-
-    fun onRequestPermissionsResult(requestCode: Int, grantResults: IntArray) {
-        if (requestCode != STORAGE_REQUEST) return
-        val request = awaitingPermission ?: return
-        awaitingPermission = null
-        if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-            enqueue(request)
+        val request = browserDownloadUri(uri.toString())
+        val origin = browserDownloadUri(pageUrl)?.downloadOrigin()
+        val cookies = if (request != null && request.downloadOrigin() == origin) {
+            cookieManager?.getCookie(request.toString())?.takeIf(String::isNotBlank)
+        } else null
+        if (request != null && cookies != null && cookieManager != null) {
+            sessionDownloads.enqueue(request.toString(), cookies, userAgent, contentDisposition, mimeType,
+                privateCookies = cookieManager.takeIf { incognito })
         } else {
-            message(R.string.download_storage_permission_denied)
+            val name = downloadFileName(URLUtil.guessFileName(uri.toString(), contentDisposition, mimeType))
+            enqueue(uri, name, userAgent, mimeType)
         }
     }
 
-    fun save(outState: Bundle) {
-        val request = awaitingPermission ?: return
-        // Keep a permission prompt across recreation without retaining a WebView.
-        outState.putBundle(PENDING_DOWNLOAD, Bundle().apply {
-            putString("url", request.url.toString())
-            putString("name", request.name)
-            putString("userAgent", request.userAgent)
-            putString("mimeType", request.mimeType)
-            putBoolean("isAppUpdate", request.isAppUpdate)
-        })
-    }
+    fun startAppUpdate(url: String, name: String): Long? =
+        enqueue(Uri.parse(url), name, mimeType = "application/vnd.android.package-archive")
 
-    fun restore(state: Bundle?) {
-        val saved = state?.getBundle(PENDING_DOWNLOAD) ?: return
-        val url = saved.getString("url") ?: return
-        val name = saved.getString("name") ?: return
-        awaitingPermission = FileRequest(
-            Uri.parse(url), name, saved.getString("userAgent"), saved.getString("mimeType"), saved.getBoolean("isAppUpdate")
-        )
-    }
-
-    private fun enqueue(file: FileRequest) {
+    private fun enqueue(
+        url: Uri,
+        name: String,
+        userAgent: String? = null,
+        mimeType: String? = null
+    ): Long? {
+        val fileName = uniqueDownloadName(name)
         val id = try {
-            val request = DownloadManager.Request(file.url)
-                .setTitle(file.name)
-                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, file.name)
+            val request = DownloadManager.Request(url)
+                .setTitle(fileName)
+                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            // Android can replay supplied headers across redirects. Keep session credentials in WebView.
-            file.userAgent?.takeIf(String::isNotBlank)?.let { request.addRequestHeader("User-Agent", it) }
-            file.mimeType?.takeIf(String::isNotBlank)?.let(request::setMimeType)
+            // Android can replay supplied headers across redirects. Session downloads use the guarded client.
+            userAgent?.takeIf(String::isNotBlank)?.let { request.addRequestHeader("User-Agent", it) }
+            mimeType?.takeIf(String::isNotBlank)?.let(request::setMimeType)
             manager?.enqueue(request) ?: -1L
         } catch (_: IllegalArgumentException) {
             -1L
@@ -114,34 +87,80 @@ internal class BrowserDownloads(
         } catch (_: SecurityException) {
             -1L
         }
-        if (id >= 0L && file.isAppUpdate) onUpdateQueued(id)
         message(if (id >= 0L) R.string.download_queued else R.string.download_enqueue_failed)
+        return id.takeIf { it >= 0L }
     }
 
-    fun queryHistory(): List<BrowserDownloadRecord>? = try {
-        // The public query is scoped to downloads enqueued by this app.
-        manager?.query(DownloadManager.Query())?.use { visibleHistory(it.readDownloadRecords()) }
-    } catch (_: SecurityException) {
-        null
-    } catch (_: IllegalStateException) {
-        null
-    } catch (_: IllegalArgumentException) {
+    fun queryHistory(): List<BrowserDownloadRecord>? {
+        val (revision, hidden) = synchronized(hiddenHistoryLock) { hiddenHistoryRevision to hiddenDownloadIds() }
+        val system = querySystemHistory()
+        val saved = try {
+            sessionDownloads.queryHistory(hidden)
+        } catch (_: RuntimeException) {
+            null
+        }
+        if (system == null && saved == null) return null
+        val retained = retainedHiddenDownloadIds(hidden, system, saved)
+        if (retained != hidden) {
+            synchronized(hiddenHistoryLock) {
+                // A query started before a later hide cannot prune the newer preferences.
+                if (revision == hiddenHistoryRevision) saveHiddenDownloadIds(retained)
+            }
+        }
+        return visibleHistory(system.orEmpty() + saved.orEmpty())
+    }
+
+    private fun querySystemHistory(): List<BrowserDownloadRecord>? = try {
+        manager?.query(DownloadManager.Query())?.use { it.readDownloadRecords() }
+    } catch (_: RuntimeException) {
         null
     }
 
     fun visibleHistory(records: List<BrowserDownloadRecord>): List<BrowserDownloadRecord> {
-        val hidden = historyPreferences.getStringSet(HIDDEN_DOWNLOADS, emptySet()).orEmpty()
+        val hidden = hiddenDownloadIds()
         return records.filterNot { it.id.toString() in hidden }
     }
 
-    fun clearHistory(records: List<BrowserDownloadRecord>) {
-        val hidden = historyPreferences.getStringSet(HIDDEN_DOWNLOADS, emptySet()).orEmpty()
-        // DownloadManager.remove also deletes files. Store the list preference separately.
-        historyPreferences.edit().putStringSet(HIDDEN_DOWNLOADS, hidden + records.map { it.id.toString() }).apply()
+    fun hideHistory(ids: Set<Long>) {
+        if (ids.isEmpty()) return
+        val selected = ids.map(Long::toString)
+        // DownloadManager.remove deletes partial and completed files, so only hide the records here.
+        synchronized(hiddenHistoryLock) {
+            val hidden = hiddenDownloadIds()
+            val updated = hidden + selected
+            if (updated != hidden) saveHiddenDownloadIds(updated)
+        }
+    }
+
+    // Some Download providers fail instead of renaming when the target file already exists.
+    private fun uniqueDownloadName(name: String): String {
+        val directory = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        fun exists(candidate: String) = runCatching { File(directory, candidate).exists() }.getOrDefault(false)
+        if (!exists(name)) return name
+        val dot = name.lastIndexOf('.')
+        val stem = if (dot > 0) name.substring(0, dot) else name
+        val extension = if (dot > 0) name.substring(dot) else ""
+        for (index in 1..99) {
+            val candidate = "$stem ($index)$extension"
+            if (!exists(candidate)) return candidate
+        }
+        return name
+    }
+
+    private fun hiddenDownloadIds(): Set<String> =
+        historyPreferences.getStringSet(HIDDEN_DOWNLOADS, emptySet()).orEmpty()
+
+    private fun saveHiddenDownloadIds(ids: Set<String>) {
+        historyPreferences.edit().putStringSet(HIDDEN_DOWNLOADS, ids).apply()
+        hiddenHistoryRevision++
     }
 
     fun isFileMissing(id: Long): Boolean = try {
-        manager?.openDownloadedFile(id)?.close()
+        if (id < 0) {
+            activity.contentResolver.openFileDescriptor(BrowserSavedDownloads.fileUri(id), "r")?.close()
+        } else {
+            manager?.openDownloadedFile(id)?.close()
+        }
         false
     } catch (_: FileNotFoundException) {
         true
@@ -157,8 +176,12 @@ internal class BrowserDownloads(
 
     fun openCompletedDownload(id: Long) {
         val opened = try {
-            val file = manager?.getUriForDownloadedFile(id)
-            if (file != null) openFile(file, manager?.getMimeTypeForDownloadedFile(id)) else false
+            if (id < 0) {
+                openFile(BrowserSavedDownloads.fileUri(id))
+            } else {
+                val file = manager?.getUriForDownloadedFile(id)
+                if (file != null) openFile(file, manager?.getMimeTypeForDownloadedFile(id)) else false
+            }
         } catch (_: SecurityException) {
             false
         } catch (_: IllegalArgumentException) {
@@ -188,14 +211,8 @@ internal class BrowserDownloads(
             .addCategory(Intent.CATEGORY_OPENABLE)
             .setType("*/*")
             .putExtra(DocumentsContract.EXTRA_INITIAL_URI, location),
-        OPEN_FILE_REQUEST
+        pickDocument = true
     )
-
-    fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (requestCode != OPEN_FILE_REQUEST || resultCode != Activity.RESULT_OK) return
-        val file = data?.data?.takeIf { it.scheme == ContentResolver.SCHEME_CONTENT } ?: return
-        if (!openFile(file)) message(R.string.download_file_open_failed)
-    }
 
     private fun openFile(file: Uri, mimeType: String? = null): Boolean = try {
         val type = mimeType ?: activity.contentResolver.getType(file) ?: "*/*"
@@ -205,9 +222,8 @@ internal class BrowserDownloads(
         false
     }
 
-    @Suppress("DEPRECATION")
-    private fun launch(intent: Intent, requestCode: Int? = null): Boolean = try {
-        if (requestCode == null) activity.startActivity(intent) else activity.startActivityForResult(intent, requestCode)
+    private fun launch(intent: Intent, pickDocument: Boolean = false): Boolean = try {
+        if (pickDocument) documentPicker.launch(intent) else activity.startActivity(intent)
         true
     } catch (_: ActivityNotFoundException) {
         false
@@ -218,10 +234,9 @@ internal class BrowserDownloads(
     private fun message(text: Int) = Toast.makeText(activity, text, Toast.LENGTH_SHORT).show()
 
     private companion object {
-        const val STORAGE_REQUEST = 102
-        const val OPEN_FILE_REQUEST = 103
-        const val PENDING_DOWNLOAD = "pending_download"
         const val HIDDEN_DOWNLOADS = "hidden_download_ids"
+        val hiddenHistoryLock = Any()
+        var hiddenHistoryRevision = 0L
     }
 }
 
@@ -240,6 +255,19 @@ internal data class BrowserDownloadRecord(
     val isActive get() = when (status) {
         DownloadManager.STATUS_PENDING, DownloadManager.STATUS_RUNNING, DownloadManager.STATUS_PAUSED -> true
         else -> false
+    }
+}
+
+internal fun retainedHiddenDownloadIds(
+    hidden: Set<String>, system: List<BrowserDownloadRecord>?, saved: List<BrowserDownloadRecord>?
+): Set<String> {
+    if (hidden.isEmpty()) return hidden
+    val systemIds = system?.mapTo(HashSet(), BrowserDownloadRecord::id)
+    val savedIds = saved?.mapTo(HashSet(), BrowserDownloadRecord::id)
+    return hidden.filterTo(HashSet()) { key ->
+        val id = key.toLongOrNull() ?: return@filterTo false
+        val knownIds = if (id < 0L) savedIds else systemIds
+        knownIds == null || id in knownIds
     }
 }
 

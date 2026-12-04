@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.LiteSail" parent="Theme.LiteSail.Teal" />
+    <style name="Theme.LiteSail" parent="Theme.LiteSail.Teal">
+        <item name="android:windowLightNavigationBar">@bool/lite_sail_light_system_bars</item>
+        <item name="android:navigationBarColor">@color/start_page_search_surface</item>
+    </style>
 
     <style name="Theme.LiteSail.Teal" parent="Theme.LiteSail.Base">
         <item name="liteSailAccent">@color/teal_accent</item>
@@ -44,7 +47,9 @@
         <item name="liteSailAccentRipple">@color/orange_accent_ripple</item>
     </style>
 
-    <style name="Theme.LiteSail.Scanner" parent="Theme.LiteSail.Scanner.Base" />
+    <style name="Theme.LiteSail.Scanner" parent="Theme.LiteSail.Scanner.Base">
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
 
     <style name="Theme.LiteSail.BottomSheet.Base" parent="android:style/Theme.Material.Light.Dialog.NoActionBar" />
 

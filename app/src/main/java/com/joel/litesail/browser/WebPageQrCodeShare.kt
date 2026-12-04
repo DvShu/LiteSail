@@ -1,16 +1,11 @@
 package com.joel.litesail.browser
 
-import android.Manifest
 import android.app.Activity
 import android.content.ContentValues
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.drawable.BitmapDrawable
-import android.media.MediaScannerConnection
-import android.os.Build
-import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import android.view.View
@@ -21,7 +16,6 @@ import com.google.zxing.common.BitMatrix
 import com.joel.litesail.R
 import com.joel.litesail.databinding.ViewWebPageQrCodeBinding
 import com.joel.litesail.ui.BottomSheetDialog
-import java.io.File
 import java.io.IOException
 import java.io.OutputStream
 import java.util.concurrent.Executors
@@ -29,7 +23,6 @@ import java.util.concurrent.Executors
 internal class WebPageQrCodeShare(private val activity: Activity) {
     private val worker = Executors.newSingleThreadExecutor()
     private var dialog: BottomSheetDialog? = null
-    private var awaitingPermission: String? = null
     private var saving = false
 
     fun show(url: String) {
@@ -38,7 +31,7 @@ internal class WebPageQrCodeShare(private val activity: Activity) {
         val content = ViewWebPageQrCodeBinding.inflate(sheet.layoutInflater)
         try {
             showQrImage(content.qrImage, WebPageQrCode.encode(url))
-            sheet.addAction(R.string.browser_page_qr_save, dismissOnClick = false) { requestSave(url) }
+            sheet.addAction(R.string.browser_page_qr_save, dismissOnClick = false) { saveToGallery(url) }
         } catch (_: WriterException) {
             content.qrHint.setText(R.string.browser_page_qr_code_too_long)
             content.qrImage.visibility = View.GONE
@@ -69,43 +62,13 @@ internal class WebPageQrCodeShare(private val activity: Activity) {
         }
     }
 
-    private fun requestSave(url: String) {
-        if (saving || awaitingPermission != null) return
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
-            activity.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
-        ) {
-            awaitingPermission = url
-            activity.requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), STORAGE_REQUEST)
-            return
-        }
-        saveToGallery(url)
-    }
-
-    fun onRequestPermissionsResult(requestCode: Int, grantResults: IntArray) {
-        if (requestCode != STORAGE_REQUEST) return
-        val url = awaitingPermission ?: return
-        awaitingPermission = null
-        if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-            saveToGallery(url)
-        } else {
-            message(R.string.browser_page_qr_storage_denied)
-        }
-    }
-
-    fun save(outState: Bundle) {
-        awaitingPermission?.let { outState.putString(PENDING_QR_URL, it) }
-    }
-
-    fun restore(savedState: Bundle?) {
-        awaitingPermission = savedState?.getString(PENDING_QR_URL)
-    }
-
     fun close() {
         dialog?.dismiss()
         worker.shutdown()
     }
 
     private fun saveToGallery(url: String) {
+        if (saving) return
         saving = true
         worker.execute {
             val result = try {
@@ -133,10 +96,6 @@ internal class WebPageQrCodeShare(private val activity: Activity) {
     }
 
     private fun saveImage(bitmap: Bitmap) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            saveToPictures(bitmap)
-            return
-        }
         val resolver = activity.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, "LiteSail-QR-${System.currentTimeMillis()}.png")
@@ -159,24 +118,6 @@ internal class WebPageQrCodeShare(private val activity: Activity) {
         }
     }
 
-    @Suppress("DEPRECATION")
-    private fun saveToPictures(bitmap: Bitmap) {
-        val pictures = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)
-        val directory = File(pictures, "LiteSail")
-        if (!directory.isDirectory && !directory.mkdirs() && !directory.isDirectory) {
-            throw IOException("Pictures folder unavailable")
-        }
-        val image = File.createTempFile("LiteSail-QR-", ".png", directory)
-        var written = false
-        try {
-            writePng(bitmap, image.outputStream())
-            written = true
-        } finally {
-            if (!written) image.delete()
-        }
-        MediaScannerConnection.scanFile(activity.applicationContext, arrayOf(image.path), arrayOf("image/png"), null)
-    }
-
     private fun writePng(bitmap: Bitmap, output: OutputStream) {
         output.use {
             if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) throw IOException("PNG encoding failed")
@@ -196,9 +137,4 @@ internal class WebPageQrCodeShare(private val activity: Activity) {
     }
 
     private fun message(text: Int) = Toast.makeText(activity, text, Toast.LENGTH_SHORT).show()
-
-    private companion object {
-        const val STORAGE_REQUEST = 104
-        const val PENDING_QR_URL = "pending_qr_save_url"
-    }
 }

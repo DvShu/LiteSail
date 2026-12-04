@@ -19,6 +19,7 @@ import java.util.concurrent.Executors
 internal class HomeWeather(
     private val activity: Activity,
     private val binding: ViewStartWeatherBinding,
+    private val requestLocationPermission: () -> Unit,
     openSearch: () -> Unit
 ) {
     private val key = BuildConfig.TENCENT_WEATHER_KEY
@@ -58,7 +59,6 @@ internal class HomeWeather(
     private fun hasLocationPermission(): Boolean =
         activity.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
-    @Suppress("DEPRECATION")
     private fun enableLocation() {
         val manager = locationManager ?: return
         when {
@@ -70,7 +70,7 @@ internal class HomeWeather(
             }
             else -> {
                 preferences.edit().putBoolean(ASKED_LOCATION, true).apply()
-                activity.requestPermissions(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION), LOCATION_REQUEST)
+                requestLocationPermission()
             }
         }
     }
@@ -157,10 +157,9 @@ internal class HomeWeather(
         weatherSearch.contentDescription = listOfNotNull(temperature, summary, detail).joinToString("，")
     }
 
-    companion object {
-        const val LOCATION_REQUEST = 108
-        private const val ASKED_LOCATION = "asked_location"
-        private const val DAILY_QUOTA_EXCEEDED = 121
+    private companion object {
+        const val ASKED_LOCATION = "asked_location"
+        const val DAILY_QUOTA_EXCEEDED = 121
     }
 }
 
